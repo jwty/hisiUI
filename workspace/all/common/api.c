@@ -3,6 +3,7 @@
 #include <math.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -201,8 +202,34 @@ int GFX_hdmiChanged(void) {
 
 #define FRAME_BUDGET 17 // 60fps
 static uint32_t frame_start = 0;
+
+// Liveness beacon for the supervisor: the main loop is the only proof that the
+// app is still making progress, so this is the single writer. One update per
+// second; a stale file means "restart the frontend".
+#define HB_PATH "/tmp/minui.hb"
+static uint32_t hb_last;
+static void HB_tick(void) {
+	uint32_t now = SDL_GetTicks();
+	if (now - hb_last < 1000) {
+		return;
+	}
+	hb_last = now;
+	// The supervisor creates the file; recreate it if it vanished, so a trimmed
+	// tmpfs cannot look like a hung app.
+	if (utimensat(AT_FDCWD, HB_PATH, NULL, 0) == 0) {
+		return;
+	}
+	int fd = open(HB_PATH, O_WRONLY | O_CREAT, 0644);
+	if (fd >= 0) {
+		ssize_t n = write(fd, "x", 1);
+		(void)n;
+		close(fd);
+	}
+}
+
 void GFX_startFrame(void) {
 	frame_start = SDL_GetTicks();
+	HB_tick();
 }
 
 void GFX_flip(SDL_Surface* screen) {
