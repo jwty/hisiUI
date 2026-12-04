@@ -4278,7 +4278,11 @@ static void Menu_loop(void) {
 	int ignore_menu = 0;
 	int menu_start = 0;
 	
-	SDL_Surface* preview = SDL_CreateRGBSurface(SDL_SWSURFACE,DEVICE_WIDTH/2,DEVICE_HEIGHT/2,FIXED_DEPTH,RGBA_MASK_565); // TODO: retain until changed?
+	// Use the screen format: Menu_scale() writes raw 16-bit pixels into this
+	// surface, so 565 masks on a 555 panel tinted the preview (cyan "white").
+	SDL_Surface* preview = SDL_CreateRGBSurface(SDL_SWSURFACE,DEVICE_WIDTH/2,DEVICE_HEIGHT/2,FIXED_DEPTH,
+	                                            screen->format->Rmask, screen->format->Gmask,
+	                                            screen->format->Bmask, screen->format->Amask);
 	
 	while (show_menu) {
 		GFX_startFrame();
@@ -4503,15 +4507,16 @@ static void Menu_loop(void) {
 				if (menu.preview_exists) { // has save, has preview
 					// lotta memory churn here
 					SDL_Surface* bmp = IMG_Load(menu.bmp_path);
-					SDL_Surface* raw_preview = SDL_ConvertSurface(bmp, screen->format, SDL_SWSURFACE);
-					
-					// LOG_info("raw_preview %ix%i\n", raw_preview->w,raw_preview->h);
-					
-					SDL_FillRect(preview, NULL, 0);
-					Menu_scale(raw_preview, preview);
-					SDL_BlitSurface(preview, NULL, screen, &(SDL_Rect){ox,oy});
-					SDL_FreeSurface(raw_preview);
-					SDL_FreeSurface(bmp);
+					// A preview that fails to load must not be fatal: this ran
+					// SDL_ConvertSurface(NULL) and took the frontend down.
+					SDL_Surface* raw_preview = bmp ? SDL_ConvertSurface(bmp, screen->format, SDL_SWSURFACE) : NULL;
+					if (raw_preview) {
+						SDL_FillRect(preview, NULL, 0);
+						Menu_scale(raw_preview, preview);
+						SDL_BlitSurface(preview, NULL, screen, &(SDL_Rect){ox,oy});
+						SDL_FreeSurface(raw_preview);
+					}
+					if (bmp) SDL_FreeSurface(bmp);
 				}
 				else {
 					SDL_Rect preview_rect = {ox,oy,hw,hh};
