@@ -31,14 +31,13 @@ cap_log() {
 }
 
 child=""
-keeper_ours=0
 on_stop() {
 	log "stopping"
 	[ -n "$child" ] && kill -9 "$child" 2>/dev/null
 	kill -9 $(pidof minui.elf) $(pidof minarch.elf) 2>/dev/null
-	# Only tidy up a holder we started: hisi-media's `--hold` belongs to it, and
-	# killing it from here would blank the panel on a plain service restart.
-	[ "$keeper_ours" = 1 ] && kill -9 $(pidof hisi-vo-init) 2>/dev/null
+	# The canvas holder outlives the session: it belongs to hisi-media, or was
+	# started here as a fallback. Killing it would blank the panel until
+	# something opened fb0 again.
 	exit 0
 }
 trap on_stop TERM INT
@@ -55,14 +54,19 @@ run_bg() {
 
 # hisi-media starts the canvas holder with `hisi-vo-init --init --hold`; closing
 # the last fd blanks the layer (docs/10-media.md), so a --keep holder here is the
-# fallback for when none is running.
+# fallback for when none is running. A pid alone is not proof: a holder that is
+# on its way out still matches pidof but no longer owns the framebuffer.
+holder_ok() {
+	for pid in $(pidof hisi-vo-init 2>/dev/null); do
+		ls -l "/proc/$pid/fd" 2>/dev/null | grep -q fb0 && return 0
+	done
+	return 1
+}
+
 start_keeper() {
-	if pidof hisi-vo-init >/dev/null 2>&1; then
-		return 0
-	fi
+	holder_ok && return 0
 	log "keeper: no holder running, starting --keep fallback"
 	"$KEEPER" --keep /dev/fb0 >> "$LOG" 2>&1 &
-	keeper_ours=1
 	sleep 2
 }
 
