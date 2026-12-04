@@ -1,0 +1,18 @@
+NOTICE
+
+This project is a fork of MinUI, originally created by Shaun Inman.
+Source: https://github.com/shauninman/MinUI
+
+MinUI carries no formal license. Forking was explicitly permitted in the
+upstream README as of tag v20230922b-2, under "## Developers":
+
+  "I am not soliciting source contributions. Please feel free to fork or
+  learn from any of my repos but I don't have time to manage a community
+  or be managed by one. Thanks for understanding."
+
+That statement has since been removed from the upstream README.
+
+Changes made in this fork are licensed MIT (see LICENSE). The upstream MinUI
+code is not covered by that grant and remains as published by its author.
+
+This fork is not affiliated with or endorsed by the original author.

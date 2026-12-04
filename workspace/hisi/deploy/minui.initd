@@ -1,0 +1,28 @@
+#!/sbin/openrc-run
+# MinUI frontend: one /dev/fb0 holder, HDMI audio, and the menu↔pak loop.
+#
+# Reference integration for the current Alpine image. The scripts it starts
+# (session.sh, nes-pak-launch.sh) are init-agnostic; another init only needs an
+# equivalent supervisor around them.
+#
+# The loop itself lives in session.sh; this unit only supervises it. Restart
+# policy: if the supervisor dies, bring it back; the loop has its own backoff for
+# a crashing launcher so a broken app does not produce a fork bomb.
+
+description="MinUI frontend (keeper + session loop)"
+
+command="/opt/minui/.system/hisi/bin/session.sh"
+supervisor="supervise-daemon"
+respawn_delay=5
+respawn_max=0
+respawn_period=30
+pidfile="/run/minui.pid"
+# session.sh does its own logging into /tmp/minui.log (tmpfs, size-capped).
+output_log="/dev/null"
+error_log="/dev/null"
+
+depend() {
+	need localmount
+	after hisi-media
+	use net
+}

@@ -1,3 +1,38 @@
+# MinUI on the KG-NVR2018L
+
+A fork of [MinUI](https://github.com/shauninman/MinUI) with a platform layer for
+the KG-NVR2018L, a 2018 NVR board on a HiSilicon Hi3536DV100 (Cortex-A7, 256 MB
+RAM, 16 MB SPI flash, SATA root), used as an emulation station. Display is `hifb`
+at 1280x720; input comes from evdev (F310 and compatible pads).
+
+The appliance side lives outside this repository and will be contributed here as
+it reaches completion.
+
+## Building
+
+Needs a musl armhf cross toolchain and a `deps/` tree:
+
+```sh
+scripts/build-deps.sh                       # SDL 1.2, SDL_image, SDL_ttf, FreeType,
+                                            # libpng/alsa-lib, libretro.h
+make CROSS_COMPILE=arm-linux-musleabihf-    # -> build/hisi/{minui,minarch}.elf
+```
+
+`CROSS_COMPILE` is the toolchain prefix (`<triple>-`), found on `PATH` or given
+as an absolute prefix. `DEPS` relocates the dependency tree; `DEBUG=1` adds
+symbols. The platform owns the build in `workspace/hisi/makefile`; upstream's
+per-app makefiles assume its Docker toolchains and are not used here. `msettings`
+is compiled in rather than shipped as a shared library.
+
+At runtime the platform reads its files from `SDCARD_PATH`, defined in
+`workspace/hisi/platform/platform.h`. `workspace/hisi/deploy/` holds the session
+scripts that start it.
+
+---
+
+> **README in progress.** Everything below is upstream MinUI's README, kept for
+> reference; its device list does not describe this fork.
+
 # MinUI
 
 MinUI is a focused, custom launcher and libretro frontend for [a variety of retro handhelds](#supported-devices).

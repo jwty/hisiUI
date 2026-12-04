@@ -1,0 +1,32 @@
+--- a/src/video/fbcon/SDL_fbevents.c
++++ b/src/video/fbcon/SDL_fbevents.c
+@@ -166,9 +166,9 @@
+ 			if ( ioctl(keyboard_fd, VT_GETSTATE, &vtstate) == 0 ) {
+ 				saved_vt = vtstate.v_active;
+ 			}
+-			if ( ioctl(keyboard_fd, VT_ACTIVATE, current_vt) == 0 ) {
+-				ioctl(keyboard_fd, VT_WAITACTIVE, current_vt);
+-			}
++			/* No console driver on this board: VT_ACTIVATE never
++			 * completes, and VT_WAITACTIVE would block forever. */
++			(void)current_vt;
+ 		}
+ 
+ 		/* Set the terminal input mode */
+@@ -982,12 +982,10 @@
+ 	/* New console, switch to it */
+ 	SDL_mutexP(hw_lock);
+ 	switch_vt_prep(this);
+-	if ( ioctl(keyboard_fd, VT_ACTIVATE, which) == 0 ) {
+-		ioctl(keyboard_fd, VT_WAITACTIVE, which);
+-		switched_away = 1;
+-	} else {
+-		switch_vt_done(this);
+-	}
++	/* See above: no console driver, so no VT switch to wait for. */
++	(void)which;
++	(void)switched_away;
++	switch_vt_done(this);
+ 	SDL_mutexV(hw_lock);
+ }
+ 
