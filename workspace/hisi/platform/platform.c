@@ -13,6 +13,10 @@
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <linux/fb.h>
 
 #include "defines.h"
 #include "api.h"
@@ -23,6 +27,19 @@
 ///////////////////////////////
 
 static SDL_Surface* video = NULL;
+
+// The layer is scanned out as it is drawn unless the virtual screen is taller
+// than the visible one and the driver is told which page to show: then the
+// page being written is never on screen, and presenting is a pointer change.
+static int fb_fd = -1;
+static unsigned char* fb_mem = NULL;
+static size_t fb_page_bytes = 0;
+static int fb_page = 0;              // page being drawn into
+static int fb_paged = 0;
+static struct fb_var_screeninfo fb_var;
+static int fb_core_frame = 0;        // this frame carried a core blit
+static int fb_ui_since_core = 1;     // menu/launcher pixels are on the pages
+static int fb_need_clear = 2;        // back pages still to blank before display
 
 ///////////////////////////////
 
@@ -50,16 +67,48 @@ SDL_Surface* PLAT_initVideo(void) {
 	SDL_InitSubSystem(SDL_INIT_VIDEO);
 	SDL_ShowCursor(0);
 
-	video = SDL_SetVideoMode(FIXED_WIDTH, FIXED_HEIGHT, FIXED_DEPTH, SDL_SWSURFACE);
+	// SDL's own surface holds the mode; the drawing surface is made below.
+	video = SDL_SetVideoMode(FIXED_WIDTH, FIXED_HEIGHT, FIXED_DEPTH, SDL_HWSURFACE);
 	if (!video) {
 		LOG_info("SDL_SetVideoMode(%ix%i): %s\n", FIXED_WIDTH, FIXED_HEIGHT, SDL_GetError());
 		return NULL;
 	}
-	LOG_info("video %ix%i %ibpp pitch %i\n", video->w, video->h,
-	         video->format->BitsPerPixel, video->pitch);
 
-	memset(video->pixels, 0, video->pitch * video->h);
-	SDL_Flip(video);
+	// Two pages inside the layer's memory, presented by panning (fb_pan_display
+	// just points the VO at the other page).  Without this the frame is built on
+	// the screen: every blit is visible as it lands, and menus look laboured.
+	fb_fd = open("/dev/fb0", O_RDWR);
+	if (fb_fd >= 0 && ioctl(fb_fd, FBIOGET_VSCREENINFO, &fb_var) == 0) {
+		struct fb_fix_screeninfo fix;
+		if (ioctl(fb_fd, FBIOGET_FSCREENINFO, &fix) == 0) {
+			struct fb_var_screeninfo two = fb_var;
+			size_t page = (size_t)fix.line_length * two.yres;
+			two.yres_virtual = two.yres * 2;
+			two.yoffset = 0;
+			if (ioctl(fb_fd, FBIOPUT_VSCREENINFO, &two) == 0 &&
+			    (size_t)fix.smem_len >= page * 2) {
+				fb_mem = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE,
+				              MAP_SHARED, fb_fd, 0);
+				if (fb_mem != MAP_FAILED) {
+					SDL_Surface* s = SDL_CreateRGBSurfaceFrom(fb_mem,
+					        FIXED_WIDTH, FIXED_HEIGHT, FIXED_DEPTH, fix.line_length,
+					        0x7c00, 0x03e0, 0x001f, 0);
+					if (s) {
+						fb_var = two;
+						fb_page_bytes = page;
+						fb_paged = 1;
+						video = s;
+					}
+				}
+			}
+		}
+	}
+	LOG_info("video %ix%i %ibpp pitch %i %s\n", video->w, video->h,
+	         video->format->BitsPerPixel, video->pitch,
+	         fb_paged ? "paged" : "single");
+
+	memset(video->pixels, 0, fb_paged ? fb_page_bytes : (size_t)video->pitch * video->h);
+	if (!fb_paged) SDL_Flip(video);
 	return video;
 }
 
@@ -112,16 +161,30 @@ static void blit565to555(const void* src, void* dst, uint32_t sw, uint32_t sh,
                          uint32_t sp, uint32_t dw, uint32_t dh, uint32_t dp) {
 	(void)dw; (void)dh;
 	int n = blit_scale < 1 ? 1 : blit_scale;
+	uint32_t w = (uint32_t)sw * (uint32_t)n;
+	// The destination is the framebuffer: uncached, write-combined memory, fast
+	// for sequential stores and very slow to read back.  So expand one row into
+	// a cached line, then copy that line into the frame n times.
+	static uint16_t line[4096];
+	if (w > 4096) {
+		for (uint32_t y = 0; y < sh; y++) {
+			const uint16_t* s = (const uint16_t*)((const uint8_t*)src + (size_t)y * sp);
+			uint16_t* d = (uint16_t*)((uint8_t*)dst + (size_t)(y * n) * dp);
+			for (uint32_t x = 0; x < sw; x++) {
+				uint16_t v = c565to555(s[x]);
+				for (int k = 0; k < n; k++) d[x * n + k] = v;
+			}
+		}
+		return;
+	}
 	for (uint32_t y = 0; y < sh; y++) {
 		const uint16_t* s = (const uint16_t*)((const uint8_t*)src + (size_t)y * sp);
-		uint16_t* d = (uint16_t*)((uint8_t*)dst + (size_t)(y * n) * dp);
+		uint8_t* d = (uint8_t*)dst + (size_t)(y * n) * dp;
 		for (uint32_t x = 0; x < sw; x++) {
 			uint16_t v = c565to555(s[x]);
-			for (int k = 0; k < n; k++) d[x * n + k] = v;
+			for (int k = 0; k < n; k++) line[x * n + k] = v;
 		}
-		for (int r = 1; r < n; r++) {
-			memcpy((uint8_t*)d + (size_t)r * dp, d, (size_t)sw * n * 2);
-		}
+		for (int r = 0; r < n; r++) memcpy(d + (size_t)r * dp, line, (size_t)w * 2);
 	}
 }
 
@@ -138,6 +201,15 @@ scaler_t PLAT_getScaler(GFX_Renderer* renderer) {
 }
 
 void PLAT_blitRenderer(GFX_Renderer* renderer) {
+	fb_core_frame = 1;
+	if (fb_paged && fb_ui_since_core) {
+		// Back in the game: both pages still hold menu pixels where a core frame
+		// does not draw.  Blank this page before the blit, and the other one as
+		// it rotates in, or the menu shows around the game until a full redraw.
+		memset(video->pixels, 0, fb_page_bytes);
+		fb_need_clear = 1;
+		fb_ui_since_core = 0;
+	}
 	// Only integer scaling is available here (the scalar C scalers).  The
 	// Aspect/Fullscreen modes ask for fractional destination sizes that would
 	// overrun the surface, so degrade those to a centred integer fit.
@@ -169,13 +241,35 @@ void PLAT_flip(SDL_Surface* screen, int sync) {
 		uint64_t t = (uint64_t)ts.tv_sec * 1000000ull + ts.tv_nsec / 1000;
 		// Fixed 60 Hz phase: advance the deadline by one period and sleep the
 		// remainder, instead of re-anchoring after the sleep (which folds the
-		// cost of SDL_Flip into the period and lands at ~50 fps).
+		// drawing cost into the period and loses a frame per overrun).
 		if (!next || t > next + 100000) next = t;
 		next += 16666;
 		if (t < next) usleep(next - t);
 	}
 
-	SDL_Flip(video);
+	if (fb_paged) {
+		// Show the page just finished, then move to the other one.  Nothing is
+		// copied, and the frame that is now on screen is not written again.
+		fb_var.yoffset = fb_page * fb_var.yres;
+		if (ioctl(fb_fd, FBIOPAN_DISPLAY, &fb_var)) {
+			// fall back for the rest of the session rather than tear silently
+			fb_paged = 0;
+		}
+		fb_page ^= 1;
+		video->pixels = fb_mem + (size_t)fb_page * fb_page_bytes;
+
+		// Leaving a menu: the pages still hold menu pixels outside the game
+		// rectangle, which a core frame does not redraw.
+		if (!fb_core_frame) fb_ui_since_core = 1;
+		fb_core_frame = 0;
+		if (fb_need_clear) {
+			memset(video->pixels, 0, fb_page_bytes);
+			fb_need_clear--;
+		}
+	}
+	else if (video) {
+		SDL_Flip(video);
+	}
 }
 
 ///////////////////////////////
