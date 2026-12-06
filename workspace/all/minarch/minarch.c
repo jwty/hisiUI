@@ -2985,6 +2985,12 @@ static struct {
 	}
 };
 
+// One scaled preview per slot, built on first view and kept until minarch
+// exits. Safe because the launcher execs into minarch: while a game runs this
+// process is the only writer of preview bitmaps, so Menu_saveState() is the
+// complete invalidation set -- any new writer must drop that slot's entry.
+static SDL_Surface* preview_cache[MENU_SLOT_COUNT];
+
 void Menu_init(void) {
 	
 	char emu_name[256];
@@ -3031,6 +3037,10 @@ void Menu_init(void) {
 	}
 }
 void Menu_quit(void) {
+	for (int i=0; i<MENU_SLOT_COUNT; i++) {
+		if (preview_cache[i]) SDL_FreeSurface(preview_cache[i]);
+		preview_cache[i] = NULL;
+	}
 }
 void Menu_beforeSleep(void) {
 	// LOG_info("beforeSleep\n");
@@ -4084,6 +4094,10 @@ static void Menu_saveState(void) {
 	if (!bitmap) bitmap = SDL_CreateRGBSurfaceFrom(renderer.src, renderer.true_w, renderer.true_h, FIXED_DEPTH, renderer.src_p, RGBA_MASK_565);
 	SDL_RWops* out = SDL_RWFromFile(menu.bmp_path, "wb");
 	SDL_SaveBMP_RW(bitmap, out, 1);
+	if (preview_cache[menu.slot]) { // the slot's preview just went stale
+		SDL_FreeSurface(preview_cache[menu.slot]);
+		preview_cache[menu.slot] = NULL;
+	}
 	
 	// LOG_info("%s %ix%i\n", menu.bmp_path, bitmap->w,bitmap->h);
 	
@@ -4215,11 +4229,6 @@ static void Menu_loop(void) {
 	int ignore_menu = 0;
 	int menu_start = 0;
 	
-	// Use the screen format: Menu_scale() writes raw 16-bit pixels into this
-	// surface, so 565 masks on a 555 panel tinted the preview (cyan "white").
-	SDL_Surface* preview = SDL_CreateRGBSurface(SDL_SWSURFACE,DEVICE_WIDTH/2,DEVICE_HEIGHT/2,FIXED_DEPTH,
-	                                            screen->format->Rmask, screen->format->Gmask,
-	                                            screen->format->Bmask, screen->format->Amask);
 	
 	while (show_menu) {
 		GFX_startFrame();
@@ -4440,18 +4449,28 @@ static void Menu_loop(void) {
 				oy += SCALE1(WINDOW_RADIUS);
 				
 				if (menu.preview_exists) { // has save, has preview
-					// lotta memory churn here
-					SDL_Surface* bmp = IMG_Load(menu.bmp_path);
-					// A preview that fails to load must not be fatal: this ran
-					// SDL_ConvertSurface(NULL) and took the frontend down.
-					SDL_Surface* raw_preview = bmp ? SDL_ConvertSurface(bmp, screen->format, SDL_SWSURFACE) : NULL;
-					if (raw_preview) {
-						SDL_FillRect(preview, NULL, 0);
-						Menu_scale(raw_preview, preview, NULL);
-						SDL_BlitSurface(preview, NULL, screen, &(SDL_Rect){ox,oy});
-						SDL_FreeSurface(raw_preview);
+					SDL_Surface** cached = &preview_cache[menu.slot];
+					if (!*cached) { // decode once per slot, not once per redraw
+						SDL_Surface* bmp = IMG_Load(menu.bmp_path);
+						// A preview that fails to load must not be fatal: this ran
+						// SDL_ConvertSurface(NULL) and took the frontend down.
+						SDL_Surface* raw_preview = bmp ? SDL_ConvertSurface(bmp, screen->format, SDL_SWSURFACE) : NULL;
+						if (raw_preview) {
+							// Screen format on purpose: Menu_scale() writes raw 16-bit
+							// pixels, and 565 masks on a 555 panel tint the preview.
+							SDL_Surface* surf = SDL_CreateRGBSurface(SDL_SWSURFACE,hw,hh,FIXED_DEPTH,
+							                                         screen->format->Rmask, screen->format->Gmask,
+							                                         screen->format->Bmask, screen->format->Amask);
+							if (surf) {
+								SDL_FillRect(surf, NULL, 0);
+								Menu_scale(raw_preview, surf, NULL);
+								*cached = surf;
+							}
+							SDL_FreeSurface(raw_preview);
+						}
+						if (bmp) SDL_FreeSurface(bmp);
 					}
-					if (bmp) SDL_FreeSurface(bmp);
+					if (*cached) SDL_BlitSurface(*cached, NULL, screen, &(SDL_Rect){ox,oy});
 				}
 				else {
 					SDL_Rect preview_rect = {ox,oy,hw,hh};
@@ -4476,7 +4495,6 @@ static void Menu_loop(void) {
 		hdmimon();
 	}
 	
-	SDL_FreeSurface(preview);
 	
 	PAD_reset();
 
