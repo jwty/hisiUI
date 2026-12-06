@@ -261,17 +261,31 @@ FALLBACK_IMPLEMENTATION void PLAT_setEffectColor(int next_color) { }
 
 int GFX_truncateText(TTF_Font* font, const char* in_name, char* out_name, int max_width, int padding) {
 	int text_width;
+	size_t len = strlen(in_name);
+	size_t keep = len; // bytes of in_name before the ellipsis
+
 	strcpy(out_name, in_name);
 	TTF_SizeUTF8(font, out_name, &text_width, NULL);
 	text_width += padding;
-	
-	while (text_width>max_width) {
-		int len = strlen(out_name);
-		strcpy(&out_name[len-4], "...\0");
+
+	while (text_width>max_width && keep>0) {
+		// step back one UTF-8 codepoint (lead byte including its
+		// continuations) so the cut never lands mid-character
+		size_t next = keep - 1;
+		while (next>0 && (in_name[next] & 0xC0)==0x80) next--;
+		keep = next;
+
+		// the ellipsis has to fit in the space the dropped bytes freed,
+		// which keeps the result no longer than the input (wrapText copies
+		// the result back over its own buffer)
+		if (keep+3>len) continue;
+
+		memcpy(out_name, in_name, keep);
+		memcpy(out_name + keep, "...", 4);
 		TTF_SizeUTF8(font, out_name, &text_width, NULL);
 		text_width += padding;
 	}
-	
+
 	return text_width;
 }
 int GFX_wrapText(TTF_Font* font, char* str, int max_width, int max_lines) {
@@ -280,12 +294,16 @@ int GFX_wrapText(TTF_Font* font, char* str, int max_width, int max_lines) {
 	int line_width;
 	int max_line_width = 0;
 	char* line = str;
-	char buffer[MAX_PATH];
+	// Size from the input: a screen-wide line of multibyte text can exceed
+	// MAX_PATH.
+	char* buffer = malloc(strlen(str) + 8);
+	if (!buffer) return 0;
 	
 	TTF_SizeUTF8(font, line, &line_width, NULL);
 	if (line_width<=max_width) {
 		line_width = GFX_truncateText(font,line,buffer,max_width,0);
 		strcpy(line,buffer);
+		free(buffer);
 		return line_width;
 	}
 	
@@ -313,10 +331,16 @@ int GFX_wrapText(TTF_Font* font, char* str, int max_width, int max_lines) {
 		if (line_width>=max_width) { // wrap
 			if (line_width>max_line_width) max_line_width = line_width;
 			tmp[0] = ' ';
+			if (prev) { // break at the previous space
+				prev[0] = '\n';
+				line = prev + 1;
+			}
+			else { // no space fits yet (first word is wider than the line)
+				tmp[0] = '\n';
+				line = tmp + 1;
+			}
+			prev = NULL; // the new line has no known break point yet
 			tmp += 1;
-			prev[0] = '\n';
-			prev += 1;
-			line = prev;
 			lines += 1;
 		}
 		else { // continue
@@ -331,6 +355,7 @@ int GFX_wrapText(TTF_Font* font, char* str, int max_width, int max_lines) {
 	strcpy(line,buffer);
 	
 	if (line_width>max_line_width) max_line_width = line_width;
+	free(buffer);
 	return max_line_width;
 }
 
@@ -764,6 +789,12 @@ int GFX_blitButtonGroup(char** pairs, int primary, SDL_Surface* dst, int align_r
 }
 
 #define MAX_TEXT_LINES 16
+// Vertical offset that centres one text line in a row of row_height,
+// derived from the font's metrics.
+int GFX_textOffsetY(TTF_Font* font, int row_height) {
+	int dy = (row_height - TTF_FontHeight(font)) / 2;
+	return dy > 0 ? dy : 0;
+}
 void GFX_sizeText(TTF_Font* font, char* str, int leading, int* w, int* h) {
 	char* lines[MAX_TEXT_LINES];
 	int count = 0;
@@ -777,18 +808,17 @@ void GFX_sizeText(TTF_Font* font, char* str, int leading, int* w, int* h) {
 	*h = count * leading;
 	
 	int mw = 0;
-	char line[256];
+	// Size from the input: a screen-wide line of multibyte text can exceed
+	// a fixed 256-byte buffer.
+	char* line = malloc(strlen(str) + 1);
+	if (!line) { *w = 0; *h = 0; return; }
 	for (int i=0; i<count; i++) {
 		int len;
-		if (i+1<count) {
-			len = lines[i+1]-lines[i]-1;
-			if (len) strncpy(line, lines[i], len);
-			line[len] = '\0';
-		}
-		else {
-			len = strlen(lines[i]);
-			strcpy(line, lines[i]);
-		}
+		if (i+1<count) len = lines[i+1]-lines[i]-1;
+		else len = strlen(lines[i]);
+
+		memcpy(line, lines[i], len);
+		line[len] = '\0';
 		
 		if (len) {
 			int lw;
@@ -796,6 +826,7 @@ void GFX_sizeText(TTF_Font* font, char* str, int leading, int* w, int* h) {
 			if (lw>mw) mw = lw;
 		}
 	}
+	free(line);
 	*w = mw;
 }
 void GFX_blitText(TTF_Font* font, char* str, int leading, SDL_Color color, SDL_Surface* dst, SDL_Rect* dst_rect) {
@@ -814,25 +845,25 @@ void GFX_blitText(TTF_Font* font, char* str, int leading, SDL_Color color, SDL_S
 	int y = dst_rect->y;
 	
 	SDL_Surface* text;
-	char line[256];
+	char* line = malloc(strlen(str) + 1);
+	if (!line) return;
 	for (int i=0; i<count; i++) {
 		int len;
-		if (i+1<count) {
-			len = lines[i+1]-lines[i]-1;
-			if (len) strncpy(line, lines[i], len);
-			line[len] = '\0';
-		}
-		else {
-			len = strlen(lines[i]);
-			strcpy(line, lines[i]);
-		}
+		if (i+1<count) len = lines[i+1]-lines[i]-1;
+		else len = strlen(lines[i]);
+
+		memcpy(line, lines[i], len);
+		line[len] = '\0';
 		
 		if (len) {
 			text = TTF_RenderUTF8_Blended(font, line, color);
-			SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){x+((dst_rect->w-text->w)/2),y+(i*leading)});
-			SDL_FreeSurface(text);
+			if (text) {
+				SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){x+((dst_rect->w-text->w)/2),y+(i*leading)});
+				SDL_FreeSurface(text);
+			}
 		}
 	}
+	free(line);
 }
 
 ///////////////////////////////

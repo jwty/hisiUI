@@ -1393,11 +1393,11 @@ static void OptionList_init(const struct retro_core_option_definition *defs) {
 				strncpy(item->full, item->desc, len);
 				// item->desc[len-1] = '\0';
 				
-				// these magic numbers are more about chars per line than pixel width 
-				// so it's not going to be relative to the screen size, only the scale
-				// what does that even mean?
-				GFX_wrapText(font.tiny, item->desc, SCALE1(240), 2); // TODO magic number!
-				GFX_wrapText(font.medium, item->full, SCALE1(240), 7); // TODO: magic number!
+				// One width for the list line and the detail view; each
+				// call caps its own line count.
+				int wrap_width = DEVICE_WIDTH - SCALE1(PADDING*2);
+				GFX_wrapText(font.tiny, item->desc, wrap_width, 2);
+				GFX_wrapText(font.medium, item->full, wrap_width, 7);
 			}
 		
 			for (count=0; def->values[count].value; count++);
@@ -3721,7 +3721,7 @@ static int Menu_options(MenuList* list) {
 					text = TTF_RenderUTF8_Blended(font.small, item->name, text_color);
 					SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
 						ox+SCALE1(OPTION_PADDING),
-						oy+SCALE1((j*BUTTON_SIZE)+1)
+						oy+SCALE1(j*BUTTON_SIZE)+GFX_textOffsetY(font.small, SCALE1(BUTTON_SIZE))
 					});
 					SDL_FreeSurface(text);
 				}
@@ -3754,7 +3754,7 @@ static int Menu_options(MenuList* list) {
 						text = TTF_RenderUTF8_Blended(font.tiny, item->values[item->value], COLOR_WHITE); // always white
 						SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
 							ox + mw - text->w - SCALE1(OPTION_PADDING),
-							oy+SCALE1((j*BUTTON_SIZE)+3)
+							oy+SCALE1(j*BUTTON_SIZE)+GFX_textOffsetY(font.tiny, SCALE1(BUTTON_SIZE))
 						});
 						SDL_FreeSurface(text);
 					}
@@ -3778,7 +3778,7 @@ static int Menu_options(MenuList* list) {
 					text = TTF_RenderUTF8_Blended(font.small, item->name, text_color);
 					SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
 						ox+SCALE1(OPTION_PADDING),
-						oy+SCALE1((j*BUTTON_SIZE)+1)
+						oy+SCALE1(j*BUTTON_SIZE)+GFX_textOffsetY(font.small, SCALE1(BUTTON_SIZE))
 					});
 					SDL_FreeSurface(text);
 				}
@@ -3848,7 +3848,7 @@ static int Menu_options(MenuList* list) {
 					text = TTF_RenderUTF8_Blended(font.small, item->name, text_color);
 					SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
 						ox+SCALE1(OPTION_PADDING),
-						oy+SCALE1((j*BUTTON_SIZE)+1)
+						oy+SCALE1(j*BUTTON_SIZE)+GFX_textOffsetY(font.small, SCALE1(BUTTON_SIZE))
 					});
 					SDL_FreeSurface(text);
 					
@@ -3859,7 +3859,7 @@ static int Menu_options(MenuList* list) {
 						text = TTF_RenderUTF8_Blended(font.tiny, item->values[item->value], COLOR_WHITE); // always white
 						SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
 							ox + mw - text->w - SCALE1(OPTION_PADDING),
-							oy+SCALE1((j*BUTTON_SIZE)+3)
+							oy+SCALE1(j*BUTTON_SIZE)+GFX_textOffsetY(font.tiny, SCALE1(BUTTON_SIZE))
 						});
 						SDL_FreeSurface(text);
 					}
@@ -3878,6 +3878,39 @@ static int Menu_options(MenuList* list) {
 			if (!desc && list->desc) desc = list->desc;
 			
 			if (desc) {
+				// Normalise hand-broken help text: wrap to the screen, keeping
+				// the first break as a paragraph break and joining the rest.
+				char* text = NULL;
+				if (type==MENU_FIXED || type==MENU_VAR) {
+					text = calloc(1, strlen(desc) + 1);
+					if (text) {
+						strcpy(text, desc);
+						int width = screen->w - SCALE1(PADDING*2);
+						char* brk = strchr(text, '\n');
+						if (!brk) {
+							GFX_wrapText(font.tiny, text, width, 2);
+						}
+						else {
+							*brk = '\0';
+							char* rest = brk + 1;
+							for (char* p=rest; *p; p++) if (*p=='\n') *p=' ';
+							GFX_wrapText(font.tiny, text, width, 2);
+
+							int used = 1;
+							for (char* p=text; *p; p++) if (*p=='\n') used++;
+							if (used < 2) {
+								GFX_wrapText(font.tiny, rest, width, 2 - used);
+								char* joined = calloc(1, strlen(text) + strlen(rest) + 2);
+								if (joined) {
+									sprintf(joined, "%s\n%s", text, rest);
+									free(text);
+									text = joined;
+								}
+							}
+						}
+						desc = text;
+					}
+				}
 				int w,h;
 				GFX_sizeText(font.tiny, desc, SCALE1(12), &w,&h);
 				GFX_blitText(font.tiny, desc, SCALE1(12), COLOR_WHITE, screen, &(SDL_Rect){
@@ -3885,6 +3918,7 @@ static int Menu_options(MenuList* list) {
 					screen->h - SCALE1(PADDING) - h,
 					w,h
 				});
+				free(text);
 			}
 			
 			GFX_flip(screen);
@@ -4370,7 +4404,7 @@ static void Menu_loop(void) {
 				text->h
 			}, screen, &(SDL_Rect){
 				SCALE1(PADDING+BUTTON_PADDING),
-				SCALE1(PADDING+4)
+				SCALE1(PADDING)+GFX_textOffsetY(font.large, SCALE1(PILL_SIZE))
 			});
 			SDL_FreeSurface(text);
 			
@@ -4395,7 +4429,7 @@ static void Menu_loop(void) {
 						text = TTF_RenderUTF8_Blended(font.large, disc_name, COLOR_WHITE);
 						SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
 							screen->w - SCALE1(PADDING + BUTTON_PADDING) - text->w,
-							SCALE1(oy + PADDING + 4)
+							SCALE1(oy + PADDING) + GFX_textOffsetY(font.large, SCALE1(PILL_SIZE))
 						});
 						SDL_FreeSurface(text);
 					}
@@ -4417,7 +4451,7 @@ static void Menu_loop(void) {
 					text = TTF_RenderUTF8_Blended(font.large, item, COLOR_BLACK);
 					SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
 						SCALE1(2 + PADDING + BUTTON_PADDING),
-						SCALE1(1 + PADDING + oy + (i * PILL_SIZE) + 4)
+						SCALE1(1 + PADDING + oy + (i * PILL_SIZE)) + GFX_textOffsetY(font.large, SCALE1(PILL_SIZE))
 					});
 					SDL_FreeSurface(text);
 				}
@@ -4426,7 +4460,7 @@ static void Menu_loop(void) {
 				text = TTF_RenderUTF8_Blended(font.large, item, text_color);
 				SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
 					SCALE1(PADDING + BUTTON_PADDING),
-					SCALE1(oy + PADDING + (i * PILL_SIZE) + 4)
+					SCALE1(oy + PADDING + (i * PILL_SIZE)) + GFX_textOffsetY(font.large, SCALE1(PILL_SIZE))
 				});
 				SDL_FreeSurface(text);
 			}
