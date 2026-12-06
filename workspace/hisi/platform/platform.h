@@ -98,10 +98,6 @@
 #define BTN_RESUME			BTN_X		/* launcher: X = resume from saved state */
 #define BTN_SLEEP 			BTN_NONE
 #define BTN_WAKE 			BTN_NONE
-#define BTN_MOD_VOLUME 		BTN_NONE
-#define BTN_MOD_BRIGHTNESS 	BTN_NONE
-#define BTN_MOD_PLUS 		BTN_NONE
-#define BTN_MOD_MINUS 		BTN_NONE
 
 ///////////////////////////////
 
@@ -119,7 +115,6 @@
 ///////////////////////////////
 
 #define SDCARD_PATH "/opt/minui"
-#define MUTE_VOLUME_RAW 0
 
 ///////////////////////////////
 

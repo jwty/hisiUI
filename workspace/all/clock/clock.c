@@ -20,7 +20,6 @@ enum {
 };
 
 int main(int argc , char* argv[]) {
-	PWR_setCPUSpeed(CPU_SPEED_MENU);
 	
 	SDL_Surface* screen = GFX_init(MODE_MAIN);
 	PAD_init();
@@ -234,7 +233,7 @@ int main(int argc , char* argv[]) {
 			}
 		}
 		
-		PWR_update(&dirty, NULL, NULL,NULL);
+		PWR_update(&dirty, NULL, NULL);
 		
 		int is_online = PLAT_isOnline();
 		if (was_online!=is_online) dirty = 1;
@@ -247,8 +246,7 @@ int main(int argc , char* argv[]) {
 			
 			GFX_blitHardwareGroup(screen, show_setting);
 			
-			if (show_setting) GFX_blitHardwareHints(screen, show_setting);
-			else GFX_blitButtonGroup((char*[]){ "SELECT",show_24hour?"12 HOUR":"24 HOUR", NULL }, 0, screen, 0);
+			GFX_blitButtonGroup((char*[]){ "SELECT",show_24hour?"12 HOUR":"24 HOUR", NULL }, 0, screen, 0);
 
 			GFX_blitButtonGroup((char*[]){ "B","CANCEL", "A","SET", NULL }, 1, screen, 1);
 		

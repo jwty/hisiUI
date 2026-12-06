@@ -45,13 +45,11 @@ enum {
 
 // default frontend options
 static int screen_scaling = SCALE_ASPECT;
-static int screen_sharpness = SHARPNESS_SOFT;
 static int screen_effect = EFFECT_NONE;
 static int prevent_tearing = 1; // lenient
 static int show_debug = 0;
 static int max_ff_speed = 3; // 4x
 static int fast_forward = 0;
-static int overclock = 1; // normal
 static int has_custom_controllers = 0;
 static int gamepad_type = 0; // index in gamepad_labels/gamepad_values
 static int downsample = 0; // set to 1 to convert from 8888 to 565
@@ -360,7 +358,6 @@ static void Game_close(void) {
 	if (game.data) free(game.data);
 	if (game.tmp_path[0]) remove(game.tmp_path);
 	game.is_open = 0;
-	VIB_setStrength(0); // just in case
 }
 
 static struct retro_disk_control_ext_callback disk_control_ext;
@@ -625,12 +622,6 @@ static char* effect_labels[] = {
 	"Grid",
 	NULL
 };
-static char* sharpness_labels[] = {
-	"Sharp",
-	"Crisp",
-	"Soft",
-	NULL
-};
 static char* tearing_labels[] = {
 	"Off",
 	"Lenient",
@@ -654,9 +645,7 @@ static char* max_ff_labels[] = {
 enum {
 	FE_OPT_SCALING,
 	FE_OPT_EFFECT,
-	FE_OPT_SHARPNESS,
 	FE_OPT_TEARING,
-	FE_OPT_OVERCLOCK,
 	FE_OPT_THREAD,
 	FE_OPT_DEBUG,
 	FE_OPT_MAXFF,
@@ -785,12 +774,6 @@ static char* button_labels[] = {
 	"MENU+R3",
 	NULL,
 };
-static char* overclock_labels[] = {
-	"Powersave",
-	"Normal",
-	"Performance",
-	NULL,
-};
 
 // TODO: this should be provided by the core
 static char* gamepad_labels[] = {
@@ -858,16 +841,6 @@ static struct Config {
 				.values = effect_labels,
 				.labels = effect_labels,
 			},
-			[FE_OPT_SHARPNESS] = {
-				.key	= "minarch_screen_sharpness",
-				.name	= "Screen Sharpness",
-				.desc	= "Sharp uses nearest neighbor sampling.\nCrisp integer upscales before linear sampling.\nSoft uses linear sampling.",
-				.default_value = 2,
-				.value = 2,
-				.count = 3,
-				.values = sharpness_labels,
-				.labels = sharpness_labels,
-			},
 			[FE_OPT_TEARING] = {
 				.key	= "minarch_prevent_tearing",
 				.name	= "Prevent Tearing",
@@ -877,16 +850,6 @@ static struct Config {
 				.count = 3,
 				.values = tearing_labels,
 				.labels = tearing_labels,
-			},
-			[FE_OPT_OVERCLOCK] = {
-				.key	= "minarch_cpu_speed",
-				.name	= "CPU Speed",
-				.desc	= "Over- or underclock the CPU to prioritize\npure performance or power savings.",
-				.default_value = 1,
-				.value = 1,
-				.count = 3,
-				.values = overclock_labels,
-				.labels = overclock_labels,
 			},
 			[FE_OPT_THREAD] = {
 				.key	= "minarch_thread_video",
@@ -960,22 +923,11 @@ static int Config_getValue(char* cfg, const char* key, char* out_value, int* loc
 	return 1;
 }
 
-static void setOverclock(int i) {
-	overclock = i;
-	switch (i) {
-		case 0: PWR_setCPUSpeed(CPU_SPEED_POWERSAVE); break;
-		case 1: PWR_setCPUSpeed(CPU_SPEED_NORMAL); break;
-		case 2: PWR_setCPUSpeed(CPU_SPEED_PERFORMANCE); break;
-	}
-}
 static int toggle_thread = 0;
 static void Config_syncFrontend(char* key, int value) {
 	int i = -1;
 	if (exactMatch(key,config.frontend.options[FE_OPT_SCALING].key)) {
 		screen_scaling 	= value;
-		
-		if (screen_scaling==SCALE_NATIVE) GFX_setSharpness(SHARPNESS_SHARP);
-		else GFX_setSharpness(screen_sharpness);
 		
 		renderer.dst_p = 0;
 		i = FE_OPT_SCALING;
@@ -986,15 +938,6 @@ static void Config_syncFrontend(char* key, int value) {
 		renderer.dst_p = 0;
 		i = FE_OPT_EFFECT;
 	}
-	else if (exactMatch(key,config.frontend.options[FE_OPT_SHARPNESS].key)) {
-		screen_sharpness = value;
-		
-		if (screen_scaling==SCALE_NATIVE) GFX_setSharpness(SHARPNESS_SHARP);
-		else GFX_setSharpness(screen_sharpness);
-
-		renderer.dst_p = 0;
-		i = FE_OPT_SHARPNESS;
-	}
 	else if (exactMatch(key,config.frontend.options[FE_OPT_TEARING].key)) {
 		prevent_tearing = value;
 		i = FE_OPT_TEARING;
@@ -1003,10 +946,6 @@ static void Config_syncFrontend(char* key, int value) {
 		int old_value = thread_video || was_threaded;
 		toggle_thread = old_value!=value;
 		i = FE_OPT_THREAD;
-	}
-	else if (exactMatch(key,config.frontend.options[FE_OPT_OVERCLOCK].key)) {
-		overclock = value;
-		i = FE_OPT_OVERCLOCK;
 	}
 	else if (exactMatch(key,config.frontend.options[FE_OPT_DEBUG].key)) {
 		show_debug = value;
@@ -1655,7 +1594,7 @@ static void input_poll_callback(void) {
 	PAD_poll();
 
 	int show_setting = 0;
-	PWR_update(NULL, &show_setting, Menu_beforeSleep, Menu_afterSleep);
+	PWR_update(NULL, Menu_beforeSleep, Menu_afterSleep);
 
 	// I _think_ this can stay as is...
 	if (PAD_justPressed(BTN_MENU)) {
@@ -1769,7 +1708,6 @@ static void input_poll_callback(void) {
 			buttons |= 1 << mapping->retro;
 			if (mapping->mod) ignore_menu = 1;
 		}
-		//  && !PWR_ignoreSettingInput(btn, show_setting)
 	}
 	
 	// if (buttons) LOG_info("buttons: %i\n", buttons);
@@ -1852,11 +1790,6 @@ static void Input_init(const struct retro_input_descriptor *vars) {
 	input_initialized = 1;
 }
 
-static bool set_rumble_state(unsigned port, enum retro_rumble_effect effect, uint16_t strength) {
-	// TODO: handle other args? not sure I can
-	VIB_setStrength(strength);
-	return 1;
-}
 static bool environment_callback(unsigned cmd, void *data) { // copied from picoarch initially
 	// LOG_info("environment_callback: %i\n", cmd);
 	
@@ -1963,13 +1896,8 @@ static bool environment_callback(unsigned cmd, void *data) { // copied from pico
 		// LOG_info("%i: RETRO_ENVIRONMENT_SET_AUDIO_CALLBACK\n", cmd);
 		break;
 	}
-	case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE: { /* 23 */
-	        struct retro_rumble_interface *iface = (struct retro_rumble_interface*)data;
-
-	        // LOG_info("Setup rumble interface.\n");
-	        iface->set_rumble_state = set_rumble_state;
-		break;
-	}
+	case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE: /* 23: no motor on this board */
+		return false;
 	case RETRO_ENVIRONMENT_GET_INPUT_DEVICE_CAPABILITIES: {
 		unsigned *out = (unsigned *)data;
 		if (out)
@@ -3115,12 +3043,10 @@ void Menu_beforeSleep(void) {
 	RTC_write();
 	State_autosave();
 	putFile(AUTO_RESUME_PATH, game.path + strlen(SDCARD_PATH));
-	PWR_setCPUSpeed(CPU_SPEED_MENU);
 }
 void Menu_afterSleep(void) {
 	// LOG_info("beforeSleep\n");
 	unlink(AUTO_RESUME_PATH);
-	setOverclock(overclock);
 }
 
 typedef struct MenuList MenuList;
@@ -3167,7 +3093,7 @@ static int Menu_message(char* message, char** pairs) {
 
 		if (PAD_justPressed(BTN_A) || PAD_justPressed(BTN_B)) break;
 		
-		PWR_update(&dirty, NULL, Menu_beforeSleep, Menu_afterSleep);
+		PWR_update(&dirty, Menu_beforeSleep, Menu_afterSleep);
 		
 		if (dirty) {
 			GFX_clear(screen);
@@ -3737,7 +3663,7 @@ static int Menu_options(MenuList* list) {
 			}
 		}
 		
-		if (!defer_menu) PWR_update(&dirty, &show_settings, Menu_beforeSleep, Menu_afterSleep);
+		if (!defer_menu) PWR_update(&dirty, Menu_beforeSleep, Menu_afterSleep);
 		
 		if (defer_menu && PAD_justReleased(BTN_MENU)) defer_menu = false;
 		
@@ -4237,14 +4163,10 @@ static void Menu_loop(void) {
 	
 	SRAM_write();
 	RTC_write();
-	PWR_warn(0);
 	if (!HAS_POWER_BUTTON) PWR_enableSleep();
-	PWR_setCPUSpeed(CPU_SPEED_MENU); // set Hz directly
 	GFX_setVsync(VSYNC_STRICT);
 	GFX_setEffect(EFFECT_NONE);
 	
-	int rumble_strength = VIB_getStrength();
-	VIB_setStrength(0);
 	
 	PWR_enableAutosleep();
 	PAD_reset();
@@ -4394,7 +4316,7 @@ static void Menu_loop(void) {
 			if (!show_menu) break;
 		}
 
-		PWR_update(&dirty, &show_setting, Menu_beforeSleep, Menu_afterSleep);
+		PWR_update(&dirty, Menu_beforeSleep, Menu_afterSleep);
 		
 		if (dirty) {
 			GFX_clear(screen);
@@ -4429,8 +4351,7 @@ static void Menu_loop(void) {
 			});
 			SDL_FreeSurface(text);
 			
-			if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
-			else GFX_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, screen, 0);
+			GFX_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, screen, 0);
 			GFX_blitButtonGroup((char*[]){ "B","BACK", "A","OKAY", NULL }, 1, screen, 1);
 			
 			// list
@@ -4546,7 +4467,6 @@ static void Menu_loop(void) {
 	PAD_reset();
 
 	GFX_clearAll();
-	PWR_warn(1);
 	
 	if (!quit) {
 		if (restore_w!=DEVICE_WIDTH || restore_h!=DEVICE_HEIGHT) {
@@ -4556,8 +4476,6 @@ static void Menu_loop(void) {
 		GFX_clear(screen);
 		video_refresh_callback(renderer.src, renderer.true_w, renderer.true_h, renderer.src_p);
 		
-		setOverclock(overclock); // restore overclock value
-		if (rumble_strength) VIB_setStrength(rumble_strength);
 		
 		GFX_setVsync(prevent_tearing);
 		if (!HAS_POWER_BUTTON) PWR_disableSleep();
@@ -4673,7 +4591,6 @@ static void* coreThread(void *arg) {
 int main(int argc , char* argv[]) {
 	LOG_info("MinArch\n");
 
-	setOverclock(overclock); // default to normal
 	// force a stack overflow to ensure asan is linked and actually working
 	// char tmp[2];
 	// tmp[2] = 'a';
@@ -4695,7 +4612,6 @@ int main(int argc , char* argv[]) {
 	DEVICE_PITCH = screen->pitch;
 	// LOG_info("DEVICE_SIZE: %ix%i (%i)\n", DEVICE_WIDTH,DEVICE_HEIGHT,DEVICE_PITCH);
 	
-	VIB_init();
 	PWR_init();
 	if (!HAS_POWER_BUTTON) PWR_disableSleep();
 	MSG_init();
@@ -4712,7 +4628,6 @@ int main(int argc , char* argv[]) {
 	Config_load(); // before init?
 	Config_init();
 	Config_readOptions(); // cores with boot logo option (eg. gb) need to load options early
-	setOverclock(overclock);
 	GFX_setVsync(prevent_tearing);
 	
 	Core_init();
@@ -4741,7 +4656,6 @@ int main(int argc , char* argv[]) {
 		pthread_create(&core_pt, NULL, &coreThread, NULL);
 	}
 	
-	PWR_warn(1);
 	PWR_disableAutosleep();
 	
 	// force a vsync immediately before loop
@@ -4824,7 +4738,6 @@ finish:
 
 	MSG_quit();
 	PWR_quit();
-	VIB_quit();
 	SND_quit();
 	PAD_quit();
 	GFX_quit();

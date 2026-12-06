@@ -42,7 +42,6 @@ static void blitButton(char* label, SDL_Surface* dst, int pressed, int x, int y,
 }
 
 int main(int argc , char* argv[]) {
-	PWR_setCPUSpeed(CPU_SPEED_MENU);
 	
 	SDL_Surface* screen = GFX_init(MODE_MAIN);
 	PAD_init();
@@ -78,7 +77,7 @@ int main(int argc , char* argv[]) {
 		if (PAD_anyPressed() || PAD_anyJustReleased()) dirty = 1;
 		if (PAD_isPressed(BTN_SELECT) && PAD_isPressed(BTN_START)) quit = 1;
 		
-		// PWR_update(&dirty, NULL, NULL,NULL);
+		// PWR_update(&dirty, NULL, NULL);
 		
 		// int is_online = PLAT_isOnline();
 		// if (was_online!=is_online) dirty = 1;

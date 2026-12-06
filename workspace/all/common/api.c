@@ -79,12 +79,6 @@ static struct PWR_Context {
 	int requested_sleep;
 	int requested_wake;
 	
-	pthread_t battery_pt;
-	int is_charging;
-	int charge;
-	int should_warn;
-
-	SDL_Surface* overlay;
 } pwr = {0};
 
 ///////////////////////////////
@@ -583,49 +577,17 @@ void GFX_blitRect(int asset, SDL_Surface* dst, SDL_Rect* dst_rect) {
 	SDL_FillRect(dst, &(SDL_Rect){x+r,y+h-r,w-d,r}, c);
 	GFX_blitAsset(asset, &(SDL_Rect){r,r,r,r}, dst, &(SDL_Rect){x+w-r,y+h-r});
 }
-void GFX_blitBattery(SDL_Surface* dst, SDL_Rect* dst_rect) {
-	// LOG_info("dst: %p\n", dst);
-	int x = 0;
-	int y = 0;
-	if (dst_rect) {
-		x = dst_rect->x;
-		y = dst_rect->y;
-	}
-	SDL_Rect rect = asset_rects[ASSET_BATTERY];
-	x += (SCALE1(PILL_SIZE) - (rect.w + FIXED_SCALE)) / 2;
-	y += (SCALE1(PILL_SIZE) - rect.h) / 2;
-	
-	if (pwr.is_charging) {
-		GFX_blitAsset(ASSET_BATTERY, NULL, dst, &(SDL_Rect){x,y});
-		GFX_blitAsset(ASSET_BATTERY_BOLT, NULL, dst, &(SDL_Rect){x+SCALE1(3),y+SCALE1(2)});
-	}
-	else {
-		int percent = pwr.charge;
-		GFX_blitAsset(percent<=10?ASSET_BATTERY_LOW:ASSET_BATTERY, NULL, dst, &(SDL_Rect){x,y});
-		
-		rect = asset_rects[ASSET_BATTERY_FILL];
-		SDL_Rect clip = rect;
-		clip.w *= percent;
-		clip.w /= 100;
-		if (clip.w<=0) return;
-		clip.x = rect.w - clip.w;
-		clip.y = 0;
-		
-		GFX_blitAsset(percent<=20?ASSET_BATTERY_FILL_LOW:ASSET_BATTERY_FILL, &clip, dst, &(SDL_Rect){x+SCALE1(3)+clip.x,y+SCALE1(2)});
-	}
-}
 int GFX_getButtonWidth(char* hint, char* button) {
 	int button_width = 0;
 	int width;
 	
-	int special_case = !strcmp(button,BRIGHTNESS_BUTTON_LABEL); // TODO: oof
 	
 	if (strlen(button)==1) {
 		button_width += SCALE1(BUTTON_SIZE);
 	}
 	else {
 		button_width += SCALE1(BUTTON_SIZE) / 2;
-		TTF_SizeUTF8(special_case ? font.large : font.tiny, button, &width, NULL);
+		TTF_SizeUTF8(font.tiny, button, &width, NULL);
 		button_width += width;
 	}
 	button_width += SCALE1(BUTTON_MARGIN);
@@ -638,7 +600,6 @@ void GFX_blitButton(char* hint, char*button, SDL_Surface* dst, SDL_Rect* dst_rec
 	SDL_Surface* text;
 	int ox = 0;
 	
-	int special_case = !strcmp(button,BRIGHTNESS_BUTTON_LABEL); // TODO: oof
 	
 	// button
 	if (strlen(button)==1) {
@@ -651,12 +612,11 @@ void GFX_blitButton(char* hint, char*button, SDL_Surface* dst, SDL_Rect* dst_rec
 		SDL_FreeSurface(text);
 	}
 	else {
-		text = TTF_RenderUTF8_Blended(special_case ? font.large : font.tiny, button, COLOR_BUTTON_TEXT);
+		text = TTF_RenderUTF8_Blended(font.tiny, button, COLOR_BUTTON_TEXT);
 		GFX_blitPill(ASSET_BUTTON, dst, &(SDL_Rect){dst_rect->x,dst_rect->y,SCALE1(BUTTON_SIZE)/2+text->w,SCALE1(BUTTON_SIZE)});
 		ox += SCALE1(BUTTON_SIZE)/4;
 		
-		int oy = special_case ? SCALE1(-2) : 0;
-		SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){ox+dst_rect->x,oy+dst_rect->y+(SCALE1(BUTTON_SIZE)-text->h)/2,text->w,text->h});
+		SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){ox+dst_rect->x,dst_rect->y+(SCALE1(BUTTON_SIZE)-text->h)/2,text->w,text->h});
 		ox += text->w;
 		ox += SCALE1(BUTTON_SIZE)/4;
 		SDL_FreeSurface(text);
@@ -716,103 +676,29 @@ void GFX_blitMessage(TTF_Font* font, char* msg, SDL_Surface* dst, SDL_Rect* dst_
 	}
 }
 
+// One indicator in a right-aligned pill. Returns the width it occupied so the
+// caller can keep its own text clear of the stack.
+static int blitStatusIcon(SDL_Surface* dst, int right, int asset) {
+	SDL_Rect rect = asset_rects[asset];
+	int w = SCALE1(PILL_SIZE);
+	int x = dst->w - right - w;
+	int y = SCALE1(PADDING);
+	GFX_blitPill(gfx.mode==MODE_MAIN ? ASSET_DARK_GRAY_PILL : ASSET_BLACK_PILL,
+	             dst, &(SDL_Rect){x, y, w, SCALE1(PILL_SIZE)});
+	GFX_blitAsset(asset, NULL, dst, &(SDL_Rect){
+		x + (w - rect.w) / 2,
+		y + (SCALE1(PILL_SIZE) - rect.h) / 2});
+	return w;
+}
+
 int GFX_blitHardwareGroup(SDL_Surface* dst, int show_setting) {
-	int ox;
-	int oy;
+	(void)show_setting;
 	int ow = 0;
-	
-	int setting_value;
-	int setting_min;
-	int setting_max;
-	
-	if (show_setting && !GetHDMI()) {
-		ow = SCALE1(PILL_SIZE + SETTINGS_WIDTH + 10 + 4);
-		ox = dst->w - SCALE1(PADDING) - ow;
-		oy = SCALE1(PADDING);
-		GFX_blitPill(gfx.mode==MODE_MAIN ? ASSET_DARK_GRAY_PILL : ASSET_BLACK_PILL, dst, &(SDL_Rect){
-			ox,
-			oy,
-			ow,
-			SCALE1(PILL_SIZE)
-		});
-		
-		if (show_setting==1) {
-			setting_value = GetBrightness();
-			setting_min = BRIGHTNESS_MIN;
-			setting_max = BRIGHTNESS_MAX;
-		}
-		else {
-			setting_value = GetVolume();
-			setting_min = VOLUME_MIN;
-			setting_max = VOLUME_MAX;
-		}
-		
-		int asset = show_setting==1?ASSET_BRIGHTNESS:(setting_value>0?ASSET_VOLUME:ASSET_VOLUME_MUTE);
-		int ax = ox + (show_setting==1 ? SCALE1(6) : SCALE1(8));
-		int ay = oy + (show_setting==1 ? SCALE1(5) : SCALE1(7));
-		GFX_blitAsset(asset, NULL, dst, &(SDL_Rect){ax,ay});
-		
-		ox += SCALE1(PILL_SIZE);
-		oy += SCALE1((PILL_SIZE - SETTINGS_SIZE) / 2);
-		GFX_blitPill(gfx.mode==MODE_MAIN ? ASSET_BAR_BG : ASSET_BAR_BG_MENU, dst, &(SDL_Rect){
-			ox,
-			oy,
-			SCALE1(SETTINGS_WIDTH),
-			SCALE1(SETTINGS_SIZE)
-		});
-		
-		float percent = ((float)(setting_value-setting_min) / (setting_max-setting_min));
-		if (show_setting==1 || setting_value>0) {
-			GFX_blitPill(ASSET_BAR, dst, &(SDL_Rect){
-				ox,
-				oy,
-				SCALE1(SETTINGS_WIDTH) * percent,
-				SCALE1(SETTINGS_SIZE)
-			});
-		}
-	}
-	else {
-		// TODO: handle wifi
-		int show_wifi = PLAT_isOnline(); // NOOOOO! not every frame!
-
-		int ww = SCALE1(PILL_SIZE-3);
-		ow = SCALE1(PILL_SIZE);
-		if (show_wifi) ow += ww;
-
-		ox = dst->w - SCALE1(PADDING) - ow;
-		oy = SCALE1(PADDING);
-		GFX_blitPill(gfx.mode==MODE_MAIN ? ASSET_DARK_GRAY_PILL : ASSET_BLACK_PILL, dst, &(SDL_Rect){
-			ox,
-			oy,
-			ow,
-			SCALE1(PILL_SIZE)
-		});
-		if (show_wifi) {
-			SDL_Rect rect = asset_rects[ASSET_WIFI];
-			int x = ox;
-			int y = oy;
-			x += (SCALE1(PILL_SIZE) - rect.w) / 2;
-			y += (SCALE1(PILL_SIZE) - rect.h) / 2;
-			
-			GFX_blitAsset(ASSET_WIFI, NULL, dst, &(SDL_Rect){x,y});
-			ox += ww;
-		}
-		GFX_blitBattery(dst, &(SDL_Rect){ox,oy});
-	}
-	
+	// wired, and nothing reports it yet: dormant, not dead
+	if (PLAT_isOnline()) ow += blitStatusIcon(dst, ow, ASSET_WIFI);
 	return ow;
 }
-void GFX_blitHardwareHints(SDL_Surface* dst, int show_setting) {
-	if (BTN_MOD_VOLUME==BTN_SELECT && BTN_MOD_BRIGHTNESS==BTN_START) {
-		if (show_setting==1) GFX_blitButtonGroup((char*[]){ "SELECT","VOLUME",  NULL }, 0, dst, 0);
-		else GFX_blitButtonGroup((char*[]){ "START","BRIGHTNESS",  NULL }, 0, dst, 0);
-	}
-	else {
-		if (show_setting==1) GFX_blitButtonGroup((char*[]){ BRIGHTNESS_BUTTON_LABEL,"BRIGHTNESS",  NULL }, 0, dst, 0);
-		else GFX_blitButtonGroup((char*[]){ "MENU","BRIGHTNESS",  NULL }, 0, dst, 0);
-	}
-	
-}
+
 
 int GFX_blitButtonGroup(char** pairs, int primary, SDL_Surface* dst, int align_right) {
 	int ox;
@@ -1415,161 +1301,50 @@ int PAD_tappedMenu(uint32_t now) {
 		ignore_menu = 0;
 		menu_start = now;
 	}
-	else if (PAD_isPressed(BTN_MENU) && BTN_MOD_BRIGHTNESS==BTN_MENU && (PAD_justPressed(BTN_MOD_PLUS) || PAD_justPressed(BTN_MOD_MINUS))) {
-		ignore_menu = 1;
-	}
 	return (!ignore_menu && PAD_justReleased(BTN_MENU) && now-menu_start<MENU_DELAY);
 }
 
 ///////////////////////////////
 
-static struct VIB_Context {
-	int initialized;
-	pthread_t pt;
-	int queued_strength;
-	int strength;
-} vib = {0};
-static void* VIB_thread(void *arg) {
-#define DEFER_FRAMES 3
-	static int defer = 0;
-	while(1) {
-		SDL_Delay(17);
-		if (vib.queued_strength!=vib.strength) {
-			if (defer<DEFER_FRAMES && vib.queued_strength==0) { // minimize vacillation between 0 and some number (which this motor doesn't like)
-				defer += 1;
-				continue;
-			}
-			vib.strength = vib.queued_strength;
-			defer = 0;
 
-			PLAT_setRumble(vib.strength);
-		}
-	}
-	return 0;
-}
-void VIB_init(void) {
-	vib.queued_strength = vib.strength = 0;
-	pthread_create(&vib.pt, NULL, &VIB_thread, NULL);
-	vib.initialized = 1;
-}
-void VIB_quit(void) {
-	if (!vib.initialized) return;
-	
-	VIB_setStrength(0);
-	pthread_cancel(vib.pt);
-	pthread_join(vib.pt, NULL);
-}
-void VIB_setStrength(int strength) {
-	if (vib.queued_strength==strength) return;
-	vib.queued_strength = strength;
-}
-int VIB_getStrength(void) {
-	return vib.strength;
-}
 
-///////////////////////////////
-
-static void PWR_initOverlay(void) {
-	// setup surface
-	pwr.overlay = PLAT_initOverlay();
-
-	// draw battery
-	SDLX_SetAlpha(gfx.assets, 0,0);
-	GFX_blitAsset(ASSET_BLACK_PILL, NULL, pwr.overlay, NULL);
-	SDLX_SetAlpha(gfx.assets, SDL_SRCALPHA,0);
-	GFX_blitBattery(pwr.overlay, NULL);
-}
-
-static void PWR_updateBatteryStatus(void) {
-	PLAT_getBatteryStatus(&pwr.is_charging, &pwr.charge);
-	PLAT_enableOverlay(pwr.should_warn && pwr.charge<=PWR_LOW_CHARGE);
-}
-
-static void* PWR_monitorBattery(void *arg) {
-	while(1) {
-		// TODO: the frequency of checking could depend on whether 
-		// we're in game (less frequent) or menu (more frequent)
-		sleep(5);
-		PWR_updateBatteryStatus();
-	}
-	return NULL;
-}
 
 void PWR_init(void) {
 	pwr.can_sleep = 1;
 	pwr.can_poweroff = 1;
 	pwr.can_autosleep = 1;
-	
+
 	pwr.requested_sleep = 0;
 	pwr.requested_wake = 0;
-	
-	pwr.should_warn = 0;
-	pwr.charge = PWR_LOW_CHARGE;
-	
-	PWR_initOverlay();
 
-	PWR_updateBatteryStatus();
-	pthread_create(&pwr.battery_pt, NULL, &PWR_monitorBattery, NULL);
 	pwr.initialized = 1;
 }
 void PWR_quit(void) {
 	if (!pwr.initialized) return;
-	
-	PLAT_quitOverlay();
-	
-	// cancel battery thread
-	pthread_cancel(pwr.battery_pt);
-	pthread_join(pwr.battery_pt, NULL);
-}
-void PWR_warn(int enable) {
-	pwr.should_warn = enable;
-	PLAT_enableOverlay(pwr.should_warn && pwr.charge<=PWR_LOW_CHARGE);
 }
 
-int PWR_ignoreSettingInput(int btn, int show_setting) {
-	return show_setting && (btn==BTN_MOD_PLUS || btn==BTN_MOD_MINUS);
-}
 
-void PWR_update(int* _dirty, int* _show_setting, PWR_callback_t before_sleep, PWR_callback_t after_sleep) {
+void PWR_update(int* _dirty, PWR_callback_t before_sleep, PWR_callback_t after_sleep) {
 	int dirty = _dirty ? *_dirty : 0;
-	int show_setting = _show_setting ? *_show_setting : 0;
-	
+
 	static uint32_t last_input_at = 0; // timestamp of last input (autosleep)
-	static uint32_t checked_charge_at = 0; // timestamp of last time checking charge
-	static uint32_t setting_shown_at = 0; // timestamp when settings started being shown
 	static uint32_t power_pressed_at = 0; // timestamp when power button was just pressed
-	static uint32_t mod_unpressed_at = 0; // timestamp of last time settings modifier key was NOT down
-	static uint32_t was_muted = -1;
-	if (was_muted==-1) was_muted = GetMute();
-	
-	static int was_charging = -1;
-	if (was_charging==-1) was_charging = pwr.is_charging;
 
 	uint32_t now = SDL_GetTicks();
-	if (was_charging || PAD_anyPressed() || last_input_at==0) last_input_at = now;
-	
-	#define CHARGE_DELAY 1000
-	if (dirty || now-checked_charge_at>=CHARGE_DELAY) {
-		int is_charging = pwr.is_charging;
-		if (was_charging!=is_charging) {
-			was_charging = is_charging;
-			dirty = 1;
-		}
-		checked_charge_at = now;
-	}
-	
+	if (PAD_anyPressed() || last_input_at==0) last_input_at = now;
+
 	if (PAD_justReleased(BTN_POWEROFF) || (power_pressed_at && now-power_pressed_at>=1000)) {
 		if (before_sleep) before_sleep();
 		PWR_powerOff();
 	}
-	
+
 	if (PAD_justPressed(BTN_POWER)) {
 		power_pressed_at = now;
 	}
-	
+
 	#define SLEEP_DELAY 30000 // 30 seconds
 	if (now-last_input_at>=SLEEP_DELAY && PWR_preventAutosleep()) last_input_at = now;
-	
+
 	if (
 		pwr.requested_sleep || // hardware requested sleep
 		now-last_input_at>=SLEEP_DELAY || // autosleep
@@ -1579,54 +1354,13 @@ void PWR_update(int* _dirty, int* _show_setting, PWR_callback_t before_sleep, PW
 		if (before_sleep) before_sleep();
 		PWR_fauxSleep();
 		if (after_sleep) after_sleep();
-		
+
 		last_input_at = now = SDL_GetTicks();
 		power_pressed_at = 0;
 		dirty = 1;
 	}
-	
-	int was_dirty = dirty; // dirty list (not including settings/battery)
-	
-	// TODO: only delay hiding setting changes if that setting didn't require a modifier button be held, otherwise release as soon as modifier is released
-	
-	int delay_settings = BTN_MOD_BRIGHTNESS==BTN_MENU; // when both volume and brighness require a modifier hide settings as soon as it is released
-	#define SETTING_DELAY 500
-	if (show_setting && (now-setting_shown_at>=SETTING_DELAY || !delay_settings) && !PAD_isPressed(BTN_MOD_VOLUME) && !PAD_isPressed(BTN_MOD_BRIGHTNESS)) {
-		show_setting = 0;
-		dirty = 1;
-	}
-	
-	if (!show_setting && !PAD_isPressed(BTN_MOD_VOLUME) && !PAD_isPressed(BTN_MOD_BRIGHTNESS)) {
-		mod_unpressed_at = now; // this feels backwards but is correct
-	}
-	
-	#define MOD_DELAY 250
-	if (
-		(
-			(PAD_isPressed(BTN_MOD_VOLUME) || PAD_isPressed(BTN_MOD_BRIGHTNESS)) && 
-			(!delay_settings || now-mod_unpressed_at>=MOD_DELAY)
-		) || 
-		((!BTN_MOD_VOLUME || !BTN_MOD_BRIGHTNESS) && (PAD_justRepeated(BTN_MOD_PLUS) || PAD_justRepeated(BTN_MOD_MINUS)))
-	) {
-		setting_shown_at = now;
-		if (PAD_isPressed(BTN_MOD_BRIGHTNESS)) {
-			show_setting = 1;
-		}
-		else {
-			show_setting = 2;
-		}
-	}
-	
-	int muted = GetMute();
-	if (muted!=was_muted) {
-		was_muted = muted;
-		show_setting = 2;
-		setting_shown_at = now;
-	}
-	
-	if (show_setting) dirty = 1; // shm is slow or keymon is catching input on the next frame
+
 	if (_dirty) *_dirty = dirty;
-	if (_show_setting) *_show_setting = show_setting;
 }
 
 // TODO: this isn't whether it can sleep but more if it should sleep in response to the sleep button
@@ -1669,29 +1403,12 @@ void PWR_powerOff(void) {
 
 static void PWR_enterSleep(void) {
 	SDL_PauseAudio(1);
-	if (GetHDMI()) {
-		PLAT_clearVideo(gfx.screen);
-		PLAT_flip(gfx.screen, 0);
-	}
-	else {
-		SetRawVolume(MUTE_VOLUME_RAW);
-		PLAT_enableBacklight(0);
-	}
-	system("killall -STOP keymon.elf");
-	
+	PLAT_clearVideo(gfx.screen);
+	PLAT_flip(gfx.screen, 0);
 	sync();
 }
 static void PWR_exitSleep(void) {
-	system("killall -CONT keymon.elf");
-	if (GetHDMI()) {
-		// buh
-	}
-	else {
-		PLAT_enableBacklight(1);
-		SetVolume(GetVolume());
-	}
 	SDL_PauseAudio(0);
-	
 	sync();
 }
 
@@ -1703,10 +1420,7 @@ static void PWR_waitForWake(void) {
 			break;
 		}
 		SDL_Delay(200);
-		if (pwr.can_poweroff && SDL_GetTicks()-sleep_ticks>=120000) { // increased to two minutes
-			if (pwr.is_charging) sleep_ticks += 60000; // check again in a minute
-			else PWR_powerOff();
-		}
+		if (pwr.can_poweroff && SDL_GetTicks()-sleep_ticks>=120000) PWR_powerOff();
 	}
 	
 	return;
@@ -1727,16 +1441,10 @@ void PWR_enableAutosleep(void) {
 	pwr.can_autosleep = 1;
 }
 int PWR_preventAutosleep(void) {
-	return pwr.is_charging || !pwr.can_autosleep || GetHDMI();
+	return !pwr.can_autosleep || GetHDMI();
 }
 
 // updated by PWR_updateBatteryStatus()
-int PWR_isCharging(void) {
-	return pwr.is_charging;
-}
-int PWR_getBattery(void) { // 10-100 in 10-20% fragments
-	return pwr.charge;
-}
 
 ///////////////////////////////
 

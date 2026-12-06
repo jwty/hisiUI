@@ -136,7 +136,6 @@ void PLAT_setVideoScaleClip(int x, int y, int width, int height) {
 }
 
 void PLAT_setNearestNeighbor(int enabled) { (void)enabled; }
-void PLAT_setSharpness(int sharpness) { (void)sharpness; }
 void PLAT_setEffect(int effect) { (void)effect; }
 
 void PLAT_vsync(int remaining) {
@@ -274,46 +273,11 @@ void PLAT_flip(SDL_Surface* screen, int sync) {
 
 ///////////////////////////////
 
-// No battery/volume overlay on this board, but PWR_init() blits into whatever
-// PLAT_initOverlay() returns, so it cannot be NULL: hand back a scratch
-// surface and never show it.
-static SDL_Surface* overlay = NULL;
-
-SDL_Surface* PLAT_initOverlay(void) {
-	if (!overlay && video) {
-		overlay = SDL_CreateRGBSurface(SDL_SWSURFACE, 32, 32,
-		                               video->format->BitsPerPixel,
-		                               video->format->Rmask, video->format->Gmask,
-		                               video->format->Bmask, video->format->Amask);
-	}
-	return overlay;
-}
-
-void PLAT_quitOverlay(void) {
-	if (overlay) {
-		SDL_FreeSurface(overlay);
-		overlay = NULL;
-	}
-}
-
-void PLAT_enableOverlay(int enable) { (void)enable; }
-
-///////////////////////////////
-
-// No battery, no backlight control, no rumble, no cpufreq policy changes.
-void PLAT_getBatteryStatus(int* is_charging, int* charge) {
-	*is_charging = 1;
-	*charge = 100;
-}
-
-void PLAT_enableBacklight(int enable) { (void)enable; }
 
 void PLAT_powerOff(void) {
 	LOG_info("power off requested\n");
 }
 
-void PLAT_setCPUSpeed(int speed) { (void)speed; }
-void PLAT_setRumble(int strength) { (void)strength; }
 
 int PLAT_pickSampleRate(int requested, int max) {
 	return MIN(requested, max);

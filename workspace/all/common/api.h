@@ -103,12 +103,6 @@ typedef struct GFX_Fonts {
 extern GFX_Fonts font;
 
 enum {
-	SHARPNESS_SHARP,
-	SHARPNESS_CRISP,
-	SHARPNESS_SOFT,
-};
-
-enum {
 	EFFECT_NONE,
 	EFFECT_LINE,
 	EFFECT_GRID,
@@ -149,7 +143,6 @@ SDL_Surface* GFX_init(int mode);
 #define GFX_resize PLAT_resizeVideo // (int w, int h, int pitch);
 #define GFX_setScaleClip PLAT_setVideoScaleClip // (int x, int y, int width, int height)
 #define GFX_setNearestNeighbor PLAT_setNearestNeighbor // (int enabled)
-#define GFX_setSharpness PLAT_setSharpness // (int sharpness)
 #define GFX_setEffectColor PLAT_setEffectColor // (int color)
 #define GFX_setEffect PLAT_setEffect // (int effect)
 void GFX_setMode(int mode);
@@ -186,13 +179,11 @@ void GFX_freeAAScaler(void);
 void GFX_blitAsset(int asset, SDL_Rect* src_rect, SDL_Surface* dst, SDL_Rect* dst_rect);
 void GFX_blitPill(int asset, SDL_Surface* dst, SDL_Rect* dst_rect);
 void GFX_blitRect(int asset, SDL_Surface* dst, SDL_Rect* dst_rect);
-void GFX_blitBattery(SDL_Surface* dst, SDL_Rect* dst_rect);
 int GFX_getButtonWidth(char* hint, char* button);
 void GFX_blitButton(char* hint, char*button, SDL_Surface* dst, SDL_Rect* dst_rect);
 void GFX_blitMessage(TTF_Font* font, char* msg, SDL_Surface* dst, SDL_Rect* dst_rect);
 
 int GFX_blitHardwareGroup(SDL_Surface* dst, int show_setting);
-void GFX_blitHardwareHints(SDL_Surface* dst, int show_setting);
 int GFX_blitButtonGroup(char** hints, int primary, SDL_Surface* dst, int align_right);
 
 void GFX_sizeText(TTF_Font* font, char* str, int leading, int* w, int* h);
@@ -261,22 +252,11 @@ int PAD_tappedMenu(uint32_t now); // special case, returns 1 on release of BTN_M
 
 ///////////////////////////////
 
-void VIB_init(void);
-void VIB_quit(void);
-void VIB_setStrength(int strength);
- int VIB_getStrength(void);
-	
-///////////////////////////////
-
-#define BRIGHTNESS_BUTTON_LABEL "+ -" // ew
-
 typedef void (*PWR_callback_t)(void);
 void PWR_init(void);
 void PWR_quit(void);
-void PWR_warn(int enable);
 
-int PWR_ignoreSettingInput(int btn, int show_setting);
-void PWR_update(int* dirty, int* show_setting, PWR_callback_t before_sleep, PWR_callback_t after_sleep);
+void PWR_update(int* dirty, PWR_callback_t before_sleep, PWR_callback_t after_sleep);
 
 void PWR_disablePowerOff(void);
 void PWR_powerOff(void);
@@ -291,16 +271,6 @@ void PWR_disableAutosleep(void);
 void PWR_enableAutosleep(void);
 int PWR_preventAutosleep(void);
 
-int PWR_isCharging(void);
-int PWR_getBattery(void);
-
-enum {
-	CPU_SPEED_MENU,
-	CPU_SPEED_POWERSAVE,
-	CPU_SPEED_NORMAL,
-	CPU_SPEED_PERFORMANCE,
-};
-#define PWR_setCPUSpeed PLAT_setCPUSpeed
 
 ///////////////////////////////
 
@@ -317,7 +287,6 @@ void PLAT_setVsync(int vsync);
 SDL_Surface* PLAT_resizeVideo(int w, int h, int pitch);
 void PLAT_setVideoScaleClip(int x, int y, int width, int height);
 void PLAT_setNearestNeighbor(int enabled);
-void PLAT_setSharpness(int sharpness);
 void PLAT_setEffectColor(int color);
 void PLAT_setEffect(int effect);
 void PLAT_vsync(int remaining);
@@ -326,17 +295,8 @@ void PLAT_blitRenderer(GFX_Renderer* renderer);
 void PLAT_flip(SDL_Surface* screen, int sync);
 int PLAT_supportsOverscan(void);
 
-SDL_Surface* PLAT_initOverlay(void);
-void PLAT_quitOverlay(void);
-void PLAT_enableOverlay(int enable);
-	
-#define PWR_LOW_CHARGE 10
-void PLAT_getBatteryStatus(int* is_charging, int* charge); // 0,1 and 0,10,20,40,60,80,100
-void PLAT_enableBacklight(int enable);
 void PLAT_powerOff(void);
 	
-void PLAT_setCPUSpeed(int speed); // enum
-void PLAT_setRumble(int strength);
 int PLAT_pickSampleRate(int requested, int max);
 
 char* PLAT_getModel(void);
