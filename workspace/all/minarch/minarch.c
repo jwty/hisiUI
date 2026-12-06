@@ -2957,7 +2957,6 @@ enum {
 // TODO: I don't love how overloaded this has become
 static struct {
 	SDL_Surface* bitmap;
-	SDL_Surface* overlay;
 	char* items[MENU_ITEM_COUNT];
 	char* disc_paths[9]; // up to 9 paths, Arc the Lad Collection is 7 discs
 	char minui_dir[256];
@@ -2987,9 +2986,6 @@ static struct {
 };
 
 void Menu_init(void) {
-	menu.overlay = SDL_CreateRGBSurface(SDL_SWSURFACE,DEVICE_WIDTH,DEVICE_HEIGHT,FIXED_DEPTH,RGBA_MASK_AUTO);
-	SDLX_SetAlpha(menu.overlay, SDL_SRCALPHA, 0x80);
-	SDL_FillRect(menu.overlay, NULL, 0);
 	
 	char emu_name[256];
 	getEmuName(game.path, emu_name);
@@ -3035,7 +3031,6 @@ void Menu_init(void) {
 	}
 }
 void Menu_quit(void) {
-	SDL_FreeSurface(menu.overlay);
 }
 void Menu_beforeSleep(void) {
 	// LOG_info("beforeSleep\n");
@@ -3895,7 +3890,24 @@ static int Menu_options(MenuList* list) {
 	return 0;
 }
 
-static void Menu_scale(SDL_Surface* src, SDL_Surface* dst) {
+static inline uint16_t menu565to555(uint16_t p)
+{
+	return (uint16_t)(((p >> 1) & 0x7c00) | ((p >> 1) & 0x03e0) | (p & 0x001f));
+}
+
+// 565 -> 1555, dimmed 50 %: one lookup does the conversion the slow blit used to.
+static uint16_t menu_lut[65536];
+static int menu_lut_ready = 0;
+static const uint16_t* Menu_dimLut(void)
+{
+	if (!menu_lut_ready) {
+		for (unsigned v = 0; v < 65536; v++) menu_lut[v] = GFX_dim555(menu565to555((uint16_t)v), 16);
+		menu_lut_ready = 1;
+	}
+	return menu_lut;
+}
+
+static void Menu_scale(SDL_Surface* src, SDL_Surface* dst, const uint16_t* lut) {
 	// LOG_info("Menu_scale src: %ix%i dst: %ix%i\n", src->w,src->h,dst->w,dst->h);
 	
 	uint16_t* s = src->pixels;
@@ -4019,7 +4031,7 @@ static void Menu_scale(SDL_Surface* src, SDL_Surface* dst) {
 		}
 		else {
 	        for (int dx=0; dx<rw; dx++) {
-	            d[dr + rx + dx] = s[sr + (sx >> 16)];
+	            d[dr + rx + dx] = lut ? lut[s[sr + (sx >> 16)]] : s[sr + (sx >> 16)];
 				sx += mx;
 	        }
 		}
@@ -4151,8 +4163,11 @@ static void Menu_loop(void) {
 	menu.bitmap = SDL_CreateRGBSurfaceFrom(renderer.src, renderer.true_w, renderer.true_h, FIXED_DEPTH, renderer.src_p, RGBA_MASK_565);
 	// LOG_info("Menu_loop:menu.bitmap %ix%i\n", menu.bitmap->w,menu.bitmap->h);
 	
-	SDL_Surface* backing = SDL_CreateRGBSurface(SDL_SWSURFACE,DEVICE_WIDTH,DEVICE_HEIGHT,FIXED_DEPTH,RGBA_MASK_565); 
-	Menu_scale(menu.bitmap, backing);
+	SDL_Surface* backing = SDL_CreateRGBSurface(SDL_SWSURFACE,DEVICE_WIDTH,DEVICE_HEIGHT,FIXED_DEPTH,
+	                                            screen->format->Rmask, screen->format->Gmask,
+	                                            screen->format->Bmask, screen->format->Amask);
+	SDL_FillRect(backing, NULL, 0); // bars must be black: nothing dims the screen now
+	Menu_scale(menu.bitmap, backing, Menu_dimLut());
 	
 	int restore_w = screen->w;
 	int restore_h = screen->h;
@@ -4301,7 +4316,7 @@ static void Menu_loop(void) {
 							screen = GFX_resize(DEVICE_WIDTH,DEVICE_HEIGHT,DEVICE_PITCH);
 						
 							SDL_FillRect(backing, NULL, 0);
-							Menu_scale(menu.bitmap, backing);
+							Menu_scale(menu.bitmap, backing, Menu_dimLut());
 						}
 						dirty = 1;
 					}
@@ -4322,7 +4337,6 @@ static void Menu_loop(void) {
 			GFX_clear(screen);
 			
 			SDL_BlitSurface(backing, NULL, screen, NULL);
-			SDL_BlitSurface(menu.overlay, NULL, screen, NULL);
 
 			int ox, oy;
 			int ow = GFX_blitHardwareGroup(screen, show_setting);
@@ -4433,7 +4447,7 @@ static void Menu_loop(void) {
 					SDL_Surface* raw_preview = bmp ? SDL_ConvertSurface(bmp, screen->format, SDL_SWSURFACE) : NULL;
 					if (raw_preview) {
 						SDL_FillRect(preview, NULL, 0);
-						Menu_scale(raw_preview, preview);
+						Menu_scale(raw_preview, preview, NULL);
 						SDL_BlitSurface(preview, NULL, screen, &(SDL_Rect){ox,oy});
 						SDL_FreeSurface(raw_preview);
 					}

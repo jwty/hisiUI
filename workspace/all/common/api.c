@@ -226,6 +226,19 @@ void GFX_startFrame(void) {
 	HB_tick();
 }
 
+// Dim an ARGB1555 pixel by amount/32 (32 = unchanged). Shared by the menu LUT
+// builder and any surface dimming; never use a per-pixel loop like this on the
+// framebuffer itself -- write-combined reads make it ~2 orders slower.
+uint16_t GFX_dim555(uint16_t v, int amount)
+{
+	if (amount >= 32) return v;
+	unsigned r = (v >> 10) & 31, g = (v >> 5) & 31, b = v & 31;
+	r = (unsigned)(r * amount) >> 5;
+	g = (unsigned)(g * amount) >> 5;
+	b = (unsigned)(b * amount) >> 5;
+	return (uint16_t)((r << 10) | (g << 5) | b);
+}
+
 void GFX_flip(SDL_Surface* screen) {
 	int should_vsync = (gfx.vsync!=VSYNC_OFF && (gfx.vsync==VSYNC_STRICT || frame_start==0 || SDL_GetTicks()-frame_start<FRAME_BUDGET));
 	PLAT_flip(screen, should_vsync);

@@ -146,6 +146,7 @@ SDL_Surface* GFX_init(int mode);
 #define GFX_setEffectColor PLAT_setEffectColor // (int color)
 #define GFX_setEffect PLAT_setEffect // (int effect)
 void GFX_setMode(int mode);
+uint16_t GFX_dim555(uint16_t v, int amount);
 int GFX_hdmiChanged(void);
 
 #define GFX_clear PLAT_clearVideo // (SDL_Surface* screen)
