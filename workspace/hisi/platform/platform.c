@@ -36,6 +36,11 @@ static unsigned char* fb_mem = NULL;
 static size_t fb_page_bytes = 0;
 static int fb_page = 0;              // page being drawn into
 static int fb_paged = 0;
+static int fb_vblank = 1;            // present on the panel's vblank (default)
+
+#ifndef FBIOGET_VBLANK_HIFB
+#define FBIOGET_VBLANK_HIFB _IO('F', 100)
+#endif
 static struct fb_var_screeninfo fb_var;
 static int fb_core_frame = 0;        // this frame carried a core blit
 static int fb_ui_since_core = 1;     // menu/launcher pixels are on the pages
@@ -103,9 +108,15 @@ SDL_Surface* PLAT_initVideo(void) {
 			}
 		}
 	}
-	LOG_info("video %ix%i %ibpp pitch %i %s\n", video->w, video->h,
+	// Present on the panel's vblank by default; MINUI_VBLANK=0 is the escape
+	// hatch for A/B against the wall-clock deadline.
+	const char* vb = getenv("MINUI_VBLANK");
+	if (vb && *vb == '0') fb_vblank = 0;
+
+	LOG_info("video %ix%i %ibpp pitch %i %s%s\n", video->w, video->h,
 	         video->format->BitsPerPixel, video->pitch,
-	         fb_paged ? "paged" : "single");
+	         fb_paged ? "paged" : "single",
+	         fb_vblank ? ", vblank present" : "");
 
 	memset(video->pixels, 0, fb_paged ? fb_page_bytes : (size_t)video->pitch * video->h);
 	if (!fb_paged) SDL_Flip(video);
@@ -230,11 +241,15 @@ void PLAT_flip(SDL_Surface* screen, int sync) {
 	(void)screen;
 	if (!video) return;
 
-	// Frame pacing, same approach as picoarch's hifb layer: a 60 Hz deadline
-	// rather than a vsync ioctl.  Without it minarch runs ~105 fps here and
-	// saturates the CPU; with it the emulator is held to the panel's refresh.
+	// Frame pacing: wait for the panel's blanking interval before presenting,
+	// which moves the page swap out of the scan.  MINUI_VBLANK=0 restores the
+	// wall-clock deadline.  GFX_flip clears `sync` after an overrun, so a late
+	// frame is presented at once rather than missing a whole period.
 	static uint64_t next = 0;
-	if (sync) {
+	if (sync && fb_paged && fb_vblank) {
+		if (ioctl(fb_fd, FBIOGET_VBLANK_HIFB)) fb_vblank = 0; // fall back
+	}
+	else if (sync) {
 		struct timespec ts;
 		clock_gettime(CLOCK_MONOTONIC, &ts);
 		uint64_t t = (uint64_t)ts.tv_sec * 1000000ull + ts.tv_nsec / 1000;

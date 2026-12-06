@@ -234,8 +234,8 @@ while [ -f "$EXEC_PATH" ]; do
 		pak_rc=$?
 		child=""
 		log "pak: exit $pak_rc"
-		# A clean exit releases AO; a crash or kill leaves it claimed, so the
-		# next launch would be silent without a re-assert.
-		[ "$pak_rc" -ne 0 ] && audio_dirty=1
+		# Re-assert AO before every launch: a crash or kill leaves it claimed,
+		# and a clean exit can still leave the next open on a stale configuration.
+		audio_dirty=1
 	fi
 done
