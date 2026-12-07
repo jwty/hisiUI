@@ -3,7 +3,7 @@
 #
 # Started by /etc/init.d/minui (supervise-daemon). Owns the things MinUI assumes
 # are already true: a holder of /dev/fb0, HDMI audio enabled, the loop that runs
-# a pak after the launcher exits (openRom() writes /tmp/next and exits — the
+# a pak after the launcher exits (openRom() writes /run/minui/next and exits — the
 # launcher is half of a pair), and the hardware watchdog.
 #
 # Watchdog policy:
@@ -25,14 +25,15 @@
 SDCARD_PATH=/opt/minui
 LOG=/tmp/minui.log
 LOG_MAX=524288          # 512 KiB
-NEXT_PATH=/tmp/next
-EXEC_PATH=/tmp/minui_exec
+RUN_DIR=/run/minui
+NEXT_PATH=$RUN_DIR/next
+EXEC_PATH=$RUN_DIR/exec
 KEEPER=/usr/local/sbin/hisi-vo-init
 USERDATA=/opt/minui/.userdata/shared/.minui
-SLEEP_PATH=$USERDATA/sleep
-AUTO_RESUME_PATH=$USERDATA/auto_resume.txt
+SLEEP_PATH=$RUN_DIR/sleep
+AUTO_RESUME_PATH=$RUN_DIR/auto_resume
 WATCHDOG=/dev/watchdog
-HB=/tmp/minui.hb
+HB=$RUN_DIR/hb
 HB_STALE=20             # seconds without a flip -> restart the frontend
 HB_QUIET=3              # log heartbeat gaps larger than this
 PET_INTERVAL=10         # effective timeout is ~2.1x the module margin (66 s)
@@ -220,13 +221,15 @@ quick_exits=0
 audio_dirty=1           # force the first re-assert
 
 cap_log
-mkdir -p /run/hisi
+mkdir -p /run/hisi "$RUN_DIR"
 kill_strays
-# A reboot is not a wake: a marker left by a machine that was put to sleep would
-# otherwise relaunch the game into slot 9.
-if [ -e "$SLEEP_PATH" ] || [ -e "$AUTO_RESUME_PATH" ]; then
+# Runtime state lives in /run and dies with a reboot; what survives is a
+# mid-sleep service restart, which is not a wake either. The userdata paths are
+# the pre-move location and are cleared once.
+if [ -e "$SLEEP_PATH" ] || [ -e "$AUTO_RESUME_PATH" ] ||
+   [ -e "$USERDATA/sleep" ] || [ -e "$USERDATA/auto_resume.txt" ]; then
 	log "session: dropping stale sleep state"
-	rm -f "$SLEEP_PATH" "$AUTO_RESUME_PATH"
+	rm -f "$SLEEP_PATH" "$AUTO_RESUME_PATH" "$USERDATA/sleep" "$USERDATA/auto_resume.txt"
 fi
 log "session: start (kernel $(uname -r))"
 

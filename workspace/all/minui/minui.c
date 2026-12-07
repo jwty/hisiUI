@@ -945,7 +945,7 @@ static Array* getEntries(char* path){
 
 static void queueNext(char* cmd) {
 	LOG_info("cmd: %s\n", cmd);
-	putFile("/tmp/next", cmd);
+	putFile(NEXT_PATH, cmd);
 	quit = 1;
 }
 

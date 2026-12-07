@@ -22,9 +22,13 @@
 #define IDLE_PATH SHARED_USERDATA_PATH "/.minui/idle.cfg"
 #define IDLE_DIM_DEFAULT 120   // seconds
 #define IDLE_SLEEP_DEFAULT 600 // seconds
-#define SLEEP_PATH SHARED_USERDATA_PATH "/.minui/sleep"
 #define SIMPLE_MODE_PATH SHARED_USERDATA_PATH "/enable-simple-mode"
-#define AUTO_RESUME_PATH SHARED_USERDATA_PATH "/.minui/auto_resume.txt"
+// Runtime state shared by the session and the frontends. tmpfs, so a reboot
+// clears it; the session recreates the directory at start.
+#define RUN_PATH "/run/minui"
+#define NEXT_PATH RUN_PATH "/next"
+#define SLEEP_PATH RUN_PATH "/sleep"
+#define AUTO_RESUME_PATH RUN_PATH "/auto_resume"
 #define AUTO_RESUME_SLOT 9
 
 #define FAUX_RECENT_PATH SDCARD_PATH "/Recently Played"
@@ -32,7 +36,7 @@
 
 #define LAST_PATH "/tmp/last.txt" // transient
 #define CHANGE_DISC_PATH "/tmp/change_disc.txt"
-#define RESUME_SLOT_PATH "/tmp/resume_slot.txt"
+#define RESUME_SLOT_PATH RUN_PATH "/resume_slot"
 #define NOUI_PATH "/tmp/noui"
 
 #define TRIAD_WHITE 		0xff,0xff,0xff

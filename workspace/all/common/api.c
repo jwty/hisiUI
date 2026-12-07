@@ -185,7 +185,7 @@ static uint32_t frame_start = 0;
 // Liveness beacon for the supervisor: the main loop is the only proof that the
 // app is still making progress, so this is the single writer. One update per
 // second; a stale file means "restart the frontend".
-#define HB_PATH "/tmp/minui.hb"
+#define HB_PATH RUN_PATH "/hb"
 static uint32_t hb_last;
 static void HB_tick(void) {
 	uint32_t now = SDL_GetTicks();
