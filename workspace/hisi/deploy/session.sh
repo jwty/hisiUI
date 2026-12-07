@@ -27,8 +27,10 @@ LOG=/tmp/minui.log
 LOG_MAX=524288          # 512 KiB
 NEXT_PATH=/tmp/next
 EXEC_PATH=/tmp/minui_exec
-AUDIO=/usr/local/sbin/hdmi-audio-test
 KEEPER=/usr/local/sbin/hisi-vo-init
+USERDATA=/opt/minui/.userdata/shared/.minui
+SLEEP_PATH=$USERDATA/sleep
+AUTO_RESUME_PATH=$USERDATA/auto_resume.txt
 WATCHDOG=/dev/watchdog
 HB=/tmp/minui.hb
 HB_STALE=20             # seconds without a flip -> restart the frontend
@@ -149,21 +151,42 @@ run_bg() {
 	return $rc
 }
 
-# hisi-media starts the canvas holder with `hisi-vo-init --init --hold`; closing
-# the last fd on fb0 blanks the layer, so a --keep holder here is the fallback for
-# when none is running. A pid alone is not proof: a holder on its way out still
-# matches pidof but no longer owns the framebuffer.
+# A holder is a hisi-vo-init that still owns the framebuffer; the display owner
+# also holds the HDMI transmitter, which is what makes audio setup and AVMUTE
+# possible. A pid alone is not proof: a holder on its way out still matches
+# pidof but no longer owns the device.
+owns_fd() {
+	ls -l "/proc/$1/fd" 2>/dev/null | grep -q "$2"
+}
 holder_ok() {
 	for pid in $(pidof hisi-vo-init 2>/dev/null); do
-		ls -l "/proc/$pid/fd" 2>/dev/null | grep -q fb0 && return 0
+		owns_fd "$pid" fb0 && return 0
+	done
+	return 1
+}
+keeper_ok() {
+	for pid in $(pidof hisi-vo-init 2>/dev/null); do
+		owns_fd "$pid" fb0 && owns_fd "$pid" hdmi && return 0
 	done
 	return 1
 }
 
 start_keeper() {
-	holder_ok && return 0
-	log "keeper: no holder running, starting --keep fallback"
-	"$KEEPER" --keep /dev/fb0 >> "$LOG" 2>&1 3>&- &
+	# hisi-media's holder normally owns both. Wait briefly for it, then take
+	# over: a holder that lost HDMI is replaced, not kept.
+	i=0
+	while [ "$i" -lt 20 ]; do
+		keeper_ok && return 0
+		sleep 0.25
+		i=$((i + 1))
+	done
+	if holder_ok; then
+		log "keeper: holder without HDMI, replacing it"
+		kill $(pidof hisi-vo-init) 2>/dev/null
+		sleep 1
+	fi
+	log "keeper: starting display owner"
+	"$KEEPER" --init --hold /dev/fb0 >> "$LOG" 2>&1 3>&- &
 	sleep 2
 }
 
@@ -176,18 +199,35 @@ kill_strays() {
 	done
 }
 
-# The HDMI transmitter's AudioEnable is off after boot, and a killed emulator
-# leaves AO claimed (next open fails with AO_SetPubAttr=0xa0168009). --secs 0
-# sets the attribute without playing a tone.
+# AudioEnable is off after boot and a killed emulator leaves AO claimed (next
+# open fails with AO_SetPubAttr=0xa0168009). Ask the keeper to re-assert the
+# link: it owns /dev/hdmi, and the ack keeps a pak from starting before SetAttr's
+# SCDC round trip (seconds) has finished.
 enable_audio() {
-	"$AUDIO" --secs 0 >> "$LOG" 2>&1 3>&-
+	req=$(( $(cat /run/hisi/vo-audio 2>/dev/null || echo 0) + 1 ))
+	echo "$req" > /run/hisi/vo-audio
+	i=0
+	while [ "$i" -lt 150 ]; do
+		ack=$(cat /run/hisi/vo-audio-done 2>/dev/null || echo 0)
+		[ "$ack" -ge "$req" ] && return 0
+		sleep 0.1
+		i=$((i+1))
+	done
+	log "audio: request $req not acknowledged"
 }
 
 quick_exits=0
 audio_dirty=1           # force the first re-assert
 
 cap_log
+mkdir -p /run/hisi
 kill_strays
+# A reboot is not a wake: a marker left by a machine that was put to sleep would
+# otherwise relaunch the game into slot 9.
+if [ -e "$SLEEP_PATH" ] || [ -e "$AUTO_RESUME_PATH" ]; then
+	log "session: dropping stale sleep state"
+	rm -f "$SLEEP_PATH" "$AUTO_RESUME_PATH"
+fi
 log "session: start (kernel $(uname -r))"
 
 start_keeper
