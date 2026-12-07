@@ -221,9 +221,12 @@ static void HB_tick(void) {
 	}
 }
 
+static void GFX_dimTick(void);
+
 void GFX_startFrame(void) {
 	frame_start = SDL_GetTicks();
 	HB_tick();
+	GFX_dimTick();
 }
 
 // Dim an ARGB1555 pixel by amount/32 (32 = unchanged). Shared by the menu LUT
@@ -239,6 +242,51 @@ uint16_t GFX_dim555(uint16_t v, int amount)
 	return (uint16_t)((r << 10) | (g << 5) | b);
 }
 
+FALLBACK_IMPLEMENTATION void PLAT_setDim(int level) { (void)level; }
+FALLBACK_IMPLEMENTATION void PLAT_blank(int blank) { (void)blank; }
+
+// Paint black before muting: a sink may latch the last frame while blanked, so
+// the frame it keeps must be black and not whatever happened to be on screen.
+void GFX_blankSink(SDL_Surface* screen) {
+	GFX_clear(screen);
+	GFX_flip(screen);
+	PLAT_blank(1);
+}
+
+// Layer dim, stepped once per frame from GFX_startFrame(): a ramp never blocks
+// the caller, so input stays live through the fade and a game keeps running.
+static int dim_level = 255;
+static int dim_target = 255;
+static int dim_step = 0;
+
+void GFX_dimJump(int level) {
+	if (level < 0) level = 0;
+	if (level > 255) level = 255;
+	dim_level = dim_target = level;
+	dim_step = 0;
+	PLAT_setDim(dim_level);
+}
+void GFX_dimTo(int level, int ms) {
+	if (level < 0) level = 0;
+	if (level > 255) level = 255;
+	dim_target = level;
+	int delta = dim_target - dim_level;
+	if (delta == 0) { dim_step = 0; return; }
+	int steps = ms / 16;
+	if (steps < 1) steps = 1;
+	dim_step = delta / steps;
+	if (dim_step == 0) dim_step = delta > 0 ? 1 : -1;
+}
+static void GFX_dimTick(void) {
+	if (!dim_step) return;
+	dim_level += dim_step;
+	if ((dim_step > 0 && dim_level >= dim_target) ||
+	    (dim_step < 0 && dim_level <= dim_target)) {
+		dim_level = dim_target;
+		dim_step = 0;
+	}
+	PLAT_setDim(dim_level);
+}
 void GFX_flip(SDL_Surface* screen) {
 	int should_vsync = (gfx.vsync!=VSYNC_OFF && (gfx.vsync==VSYNC_STRICT || frame_start==0 || SDL_GetTicks()-frame_start<FRAME_BUDGET));
 	PLAT_flip(screen, should_vsync);
@@ -1134,6 +1182,24 @@ void PAD_setAnalog(int neg_id,int pos_id,int value,int repeat_at) {
 	}
 }
 
+// True if any button changed state this poll (press, release or repeat).
+int PAD_changed(void) {
+	return (pad.just_pressed | pad.just_released | pad.just_repeated) != BTN_NONE;
+}
+// Drop queued input and transient state, e.g. presses made while a sleeping
+// frontend was still starting up.
+void PAD_flush(void) {
+	SDL_Event event;
+	SDL_PumpEvents();
+	while (SDL_PollEvent(&event)) { }
+	PAD_reset();
+}
+// Drop this poll's transient state, e.g. the press that wakes a blanked screen.
+void PAD_consume(void) {
+	pad.just_pressed = BTN_NONE;
+	pad.just_released = BTN_NONE;
+	pad.just_repeated = BTN_NONE;
+}
 void PAD_reset(void) {
 	// LOG_info("PAD_reset");
 	pad.just_pressed = BTN_NONE;

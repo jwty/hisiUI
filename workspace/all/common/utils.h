@@ -24,6 +24,9 @@ char* allocFile(char* path); // caller must free
 void getFile(char* path, char* buffer, size_t buffer_size);
 void putInt(char* path, int value);
 int getInt(char* path);
+int getCfgInt(const char* path, const char* key, int def);
+
+#define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
 uint64_t getMicroseconds(void);
 

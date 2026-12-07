@@ -15,6 +15,8 @@ ROOT     := $(abspath ../..)
 DEPS     ?= $(ROOT)/deps
 PNG      ?= $(DEPS)/png
 ALSA     ?= $(DEPS)/alsa
+# Vendor SDK out-of-tree libs (libmpi for HDMI control); supplied by build.sh.
+SDK      ?= $(ROOT)/../../toolchain/sdk
 
 COMMON   := $(ROOT)/workspace/all/common
 PLATFORM := $(ROOT)/workspace/hisi/platform
@@ -30,6 +32,7 @@ ARCH_FLAGS  := -march=armv7-a -mtune=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard
 DEBUGFLAGS  := $(if $(filter 1,$(DEBUG)),-g,)
 COMMON_FLAGS := $(ARCH_FLAGS) -O2 $(DEBUGFLAGS) -std=gnu99 -fomit-frame-pointer -w \
 	-I$(DEPS)/include -I$(DEPS)/include/SDL -I$(DEPS)/include/freetype2 \
+	-I$(SDK)/include \
 	-I$(PNG)/include -I$(ROOT)/third_party/libretro \
 	-I$(COMMON) -I$(PLATFORM) -I$(SETTINGS) \
 	-DPLATFORM=\"hisi\" -DUSE_SDL

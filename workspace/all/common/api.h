@@ -150,6 +150,10 @@ uint16_t GFX_dim555(uint16_t v, int amount);
 int GFX_hdmiChanged(void);
 
 #define GFX_clear PLAT_clearVideo // (SDL_Surface* screen)
+#define GFX_DIM_LEVEL 96 // scanout alpha of a dimmed screen
+#define GFX_DIM_MS 400   // ramp length in ms
+void GFX_dimJump(int level); // set now
+void GFX_dimTo(int level, int ms); // ramp, advanced once per frame
 #define GFX_clearAll PLAT_clearAll // (void)
 
 void GFX_startFrame(void);
@@ -249,6 +253,9 @@ int PAD_justPressed(int btn);
 int PAD_isPressed(int btn);
 int PAD_justReleased(int btn);
 int PAD_justRepeated(int btn);
+int PAD_changed(void);
+void PAD_consume(void);
+void PAD_flush(void);
 
 int PAD_tappedMenu(uint32_t now); // special case, returns 1 on release of BTN_MENU within 250ms if BTN_PLUS/BTN_MINUS haven't been pressed
 
@@ -284,6 +291,9 @@ int PLAT_shouldWake(void);
 SDL_Surface* PLAT_initVideo(void);
 void PLAT_quitVideo(void);
 void PLAT_clearVideo(SDL_Surface* screen);
+void PLAT_setDim(int level); // 0 (black) .. 255 (opaque)
+void PLAT_blank(int blank); // 1 = blank the sink, 0 = restore
+void GFX_blankSink(SDL_Surface* screen); // black frame, then blank the sink
 void PLAT_clearAll(void);
 void PLAT_setVsync(int vsync);
 SDL_Surface* PLAT_resizeVideo(int w, int h, int pitch);

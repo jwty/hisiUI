@@ -186,6 +186,21 @@ int getInt(char* path) {
 	}
 	return i;
 }
+// Read `key=value` from a small config file; returns def when absent.
+int getCfgInt(const char* path, const char* key, int def) {
+	FILE* file = fopen(path, "r");
+	if (!file) return def;
+	char line[128];
+	int value = def;
+	while (fgets(line, sizeof(line), file)) {
+		char* eq = strchr(line, '=');
+		if (!eq) continue;
+		*eq = '\0';
+		if (strcmp(line, key) == 0) { value = atoi(eq + 1); break; }
+	}
+	fclose(file);
+	return value;
+}
 void putInt(char* path, int value) {
 	char buffer[8];
 	sprintf(buffer, "%d", value);

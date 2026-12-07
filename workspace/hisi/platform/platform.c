@@ -24,6 +24,11 @@
 
 #include "platform.h"
 
+#include "hifb.h"
+
+// AVMUTE is applied by hisi-vo-init, which owns /dev/hdmi for the session.
+#define AVMUTE_STATE "/run/hisi/vo-avmute"
+
 ///////////////////////////////
 
 static SDL_Surface* video = NULL;
@@ -120,11 +125,51 @@ SDL_Surface* PLAT_initVideo(void) {
 
 	memset(video->pixels, 0, fb_paged ? fb_page_bytes : (size_t)video->pitch * video->h);
 	if (!fb_paged) SDL_Flip(video);
+
+	// Always come up undimmed and unblanked: the previous process may have
+	// died asleep.
+	PLAT_setDim(255);
+	PLAT_blank(0);
 	return video;
 }
 
 void PLAT_quitVideo(void) {
 	// the display belongs to the system: leave the layer showing the last frame
+}
+
+// Dim the whole layer at scanout: 0 = black, 255 = unchanged. One ioctl, no
+// repaint, so it costs nothing per frame.
+void PLAT_setDim(int level) {
+	if (level < 0) level = 0;
+	if (level > 255) level = 255;
+	if (fb_fd < 0) return;
+
+	HIFB_ALPHA_S a;
+	memset(&a, 0, sizeof(a));
+	a.bAlphaEnable = HI_TRUE;
+	a.bAlphaChannel = HI_TRUE; // global alpha is applied only when set
+	a.u8Alpha0 = 255;
+	a.u8Alpha1 = 255;
+	a.u8GlobalAlpha = (HI_U8)level;
+	if (ioctl(fb_fd, FBIOPUT_ALPHA_HIFB, &a) != 0) {
+		static int warned = 0;
+		if (!warned) { warned = 1; LOG_info("FBIOPUT_ALPHA_HIFB failed\n"); }
+	}
+}
+
+// Blank the sink (video and audio) or restore it. The keeper owns the bit and
+// applies whatever this file says, so repeating a state is harmless.
+void PLAT_blank(int blank) {
+	int fd = open(AVMUTE_STATE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0) {
+		static int warned = 0;
+		if (!warned) { warned = 1; LOG_info("blank: cannot write %s (keeper running?)\n", AVMUTE_STATE); }
+		return;
+	}
+	char c = blank ? '1' : '0';
+	ssize_t n = write(fd, &c, 1);
+	(void)n;
+	close(fd);
 }
 
 void PLAT_clearVideo(SDL_Surface* screen) {
