@@ -147,7 +147,6 @@ SDL_Surface* GFX_init(int mode);
 #define GFX_setEffect PLAT_setEffect // (int effect)
 void GFX_setMode(int mode);
 uint16_t GFX_dim555(uint16_t v, int amount);
-int GFX_hdmiChanged(void);
 
 #define GFX_clear PLAT_clearVideo // (SDL_Surface* screen)
 #define GFX_DIM_LEVEL 96 // scanout alpha of a dimmed screen
@@ -240,7 +239,6 @@ extern PAD_Context pad;
 #define PAD_init PLAT_initInput
 #define PAD_quit PLAT_quitInput
 #define PAD_poll PLAT_pollInput
-#define PAD_wake PLAT_shouldWake
 
 void PAD_setAnalog(int neg, int pos, int value, int repeat_at); // internal
 
@@ -261,24 +259,13 @@ int PAD_tappedMenu(uint32_t now); // special case, returns 1 on release of BTN_M
 
 ///////////////////////////////
 
-typedef void (*PWR_callback_t)(void);
 void PWR_init(void);
 void PWR_quit(void);
-
-void PWR_update(int* dirty, PWR_callback_t before_sleep, PWR_callback_t after_sleep);
+void PWR_update(void); // power buttons only; sleeping is the frontends' idle path
 
 void PWR_disablePowerOff(void);
 void PWR_powerOff(void);
 int PWR_isPoweringOff(void);
-
-void PWR_fauxSleep(void);
-
-void PWR_disableSleep(void);
-void PWR_enableSleep(void);
-
-void PWR_disableAutosleep(void);
-void PWR_enableAutosleep(void);
-int PWR_preventAutosleep(void);
 
 
 ///////////////////////////////
@@ -286,7 +273,6 @@ int PWR_preventAutosleep(void);
 void PLAT_initInput(void);
 void PLAT_quitInput(void);
 void PLAT_pollInput(void);
-int PLAT_shouldWake(void);
 
 SDL_Surface* PLAT_initVideo(void);
 void PLAT_quitVideo(void);

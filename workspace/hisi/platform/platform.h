@@ -97,7 +97,6 @@
 
 #define BTN_RESUME			BTN_X		/* launcher: X = resume from saved state */
 #define BTN_SLEEP 			BTN_NONE
-#define BTN_WAKE 			BTN_NONE
 
 ///////////////////////////////
 

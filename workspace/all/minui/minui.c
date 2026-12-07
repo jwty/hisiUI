@@ -1056,8 +1056,10 @@ static int autoResume(void) {
 	
 	// putFile(LAST_PATH, FAUX_RECENT_PATH); // saveLast() will crash here because top is NULL
 	
-	char cmd[256];
-	sprintf(cmd, "'%s' '%s'", escapeSingleQuotes(emu_path), escapeSingleQuotes(sd_path));
+	char cmd[512];
+	// Mark the launch as a wake: the game was parked with the menu open and
+	// has to come back there rather than start in the game.
+	sprintf(cmd, "env MINUI_WAKE=1 '%s' '%s'", escapeSingleQuotes(emu_path), escapeSingleQuotes(sd_path));
 	putInt(RESUME_SLOT_PATH, AUTO_RESUME_SLOT);
 	queueNext(cmd);
 	return 1;
@@ -1302,7 +1304,7 @@ int main (int argc, char *argv[]) {
 	// unsigned long main_begin = SDL_GetTicks();
 	// unsigned long first_draw = 0;
 	
-	if (autoResume()) return 0; // nothing to do
+	if (!exists(SLEEP_PATH) && autoResume()) return 0; // nothing to do
 	
 	simple_mode = exists(SIMPLE_MODE_PATH);
 
@@ -1313,10 +1315,10 @@ int main (int argc, char *argv[]) {
 	// LOG_info("- graphics init: %lu\n", SDL_GetTicks() - main_begin);
 	
 	PAD_init();
+	PAD_flush();
 	// LOG_info("- input init: %lu\n", SDL_GetTicks() - main_begin);
 	
 	PWR_init();
-	if (!HAS_POWER_BUTTON && !simple_mode) PWR_disableSleep();
 	// LOG_info("- power init: %lu\n", SDL_GetTicks() - main_begin);
 	
 	SDL_Surface* version = NULL;
@@ -1327,40 +1329,99 @@ int main (int argc, char *argv[]) {
 	// now that (most of) the heavy lifting is done, take a load off
 	GFX_setVsync(VSYNC_STRICT);
 
+	// minarch exited asleep: hold the blank screen until someone presses
+	// something, then let autoResume() relaunch the game with its state.
+	if (exists(SLEEP_PATH)) {
+		unlink(SLEEP_PATH);
+		sync();
+		GFX_blankSink(screen);
+		while (1) {
+			GFX_startFrame();
+			PAD_poll();
+			if (PAD_changed()) break;
+			GFX_sync();
+		}
+		PAD_consume();
+		PAD_flush(); // presses made while waking must not reach the game
+		PLAT_blank(0);
+		GFX_dimJump(255);
+		if (autoResume()) return 0;
+	}
+
 	PAD_reset();
 	int dirty = 1;
 	int show_version = 0;
 	int show_setting = 0; // 1=brightness,2=volume
 	int was_online = PLAT_isOnline();
 	
+	// Dim, then blank the sink; idle.cfg sets the intervals, 0 disables a step.
+	int dim_after = getCfgInt(IDLE_PATH, "dim_after", IDLE_DIM_DEFAULT);
+	int sleep_after = getCfgInt(IDLE_PATH, "sleep_after", IDLE_SLEEP_DEFAULT);
+	unsigned long last_input = SDL_GetTicks();
+	int idle_state = 0; // 0 awake, 1 dimmed, 2 blanked
+
 	// LOG_info("- loop start: %lu\n", SDL_GetTicks() - main_begin);
 	while (!quit) {
 		GFX_startFrame();
 		unsigned long now = SDL_GetTicks();
 		
 		PAD_poll();
+
+		{
+			int input = PAD_changed() || PAD_anyPressed();
+			unsigned long idle = now - last_input;
+			if (input) {
+				last_input = now;
+				if (idle_state == 2) {
+					PLAT_blank(0);
+					GFX_dimJump(255);
+					idle_state = 0;
+					dirty = 1; // the blank frame was painted black
+					PAD_consume(); // the wake press must not act on the menu
+					LOG_info("idle: wake\n");
+				}
+				else if (idle_state == 1) {
+					GFX_dimJump(255);
+					idle_state = 0;
+				}
+			}
+			else if (idle_state == 0 && dim_after > 0 && idle >= (unsigned long)dim_after * 1000) {
+				GFX_dimTo(GFX_DIM_LEVEL, GFX_DIM_MS);
+				idle_state = 1;
+				LOG_info("idle: dim\n");
+			}
+			else if (idle_state < 2 && sleep_after > 0 && idle >= (unsigned long)sleep_after * 1000) {
+				GFX_blankSink(screen);
+				idle_state = 2;
+				LOG_info("idle: blank\n");
+			}
+		}
 			
 		int selected = top->selected;
 		int total = top->entries->count;
 		
-		PWR_update(&dirty, NULL, NULL);
+		PWR_update();
 		
 		int is_online = PLAT_isOnline();
 		if (was_online!=is_online) dirty = 1;
 		was_online = is_online;
 		
 		if (show_version) {
-			if (PAD_justPressed(BTN_B) || PAD_tappedMenu(now)) {
+			if (PAD_tappedMenu(now)) {
+				// MENU here does what the hint says: the same standby as the timer.
+				GFX_blankSink(screen);
+				idle_state = 2;
+				LOG_info("idle: blank\n");
+			}
+			else if (PAD_justPressed(BTN_B)) {
 				show_version = 0;
 				dirty = 1;
-				if (!HAS_POWER_BUTTON && !simple_mode) PWR_disableSleep();
 			}
 		}
 		else {
 			if (PAD_tappedMenu(now)) {
 				show_version = 1;
 				dirty = 1;
-				if (!HAS_POWER_BUTTON && !simple_mode) PWR_enableSleep();
 			}
 			else if (total>0) {
 				if (PAD_justRepeated(BTN_UP)) {
@@ -1482,7 +1543,7 @@ int main (int argc, char *argv[]) {
 			}
 		}
 		
-		if (dirty) {
+		if (dirty && idle_state != 2) { // nothing may redraw behind the blank
 			GFX_clear(screen);
 			
 			int ox;
@@ -1578,7 +1639,7 @@ int main (int argc, char *argv[]) {
 				SDL_BlitSurface(version, NULL, screen, &(SDL_Rect){(screen->w-version->w)/2,(screen->h-version->h)/2});
 				
 				// buttons (duped and trimmed from below)
-				GFX_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP",  NULL }, 0, screen, 0);
+				GFX_blitButtonGroup((char*[]){ "MENU","SLEEP",  NULL }, 0, screen, 0);
 				
 				GFX_blitButtonGroup((char*[]){ "B","BACK",  NULL }, 0, screen, 1);
 			}
@@ -1648,8 +1709,8 @@ int main (int argc, char *argv[]) {
 				// buttons
 				if (can_resume) GFX_blitButtonGroup((char*[]){ "X","RESUME",  NULL }, 0, screen, 0);
 				else GFX_blitButtonGroup((char*[]){ 
-					BTN_SLEEP==BTN_POWER?"POWER":"MENU",
-					BTN_SLEEP==BTN_POWER||simple_mode?"SLEEP":"INFO",  
+					"MENU",
+					"INFO",  
 					NULL }, 0, screen, 0);
 			
 				if (total==0) {
@@ -1676,20 +1737,6 @@ int main (int argc, char *argv[]) {
 		// 	first_draw = SDL_GetTicks();
 		// 	LOG_info("- first draw: %lu\n", first_draw - main_begin);
 		// }
-		
-		// handle HDMI change
-		static int had_hdmi = -1;
-		int has_hdmi = GetHDMI();
-		if (had_hdmi==-1) had_hdmi = has_hdmi;
-		if (has_hdmi!=had_hdmi) {
-			had_hdmi = has_hdmi;
-
-			Entry* entry = top->entries->items[top->selected];
-			LOG_info("restarting after HDMI change... (%s)\n", entry->path);
-			saveLast(entry->path); // NOTE: doesn't work in Recents (by design)
-			sleep(4);
-			quit = 1;
-		}
 	}
 	
 	if (version) SDL_FreeSurface(version);

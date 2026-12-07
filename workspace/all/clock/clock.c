@@ -233,7 +233,7 @@ int main(int argc , char* argv[]) {
 			}
 		}
 		
-		PWR_update(&dirty, NULL, NULL);
+		PWR_update();
 		
 		int is_online = PLAT_isOnline();
 		if (was_online!=is_online) dirty = 1;

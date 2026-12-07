@@ -13,7 +13,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <msettings.h>
 
 #include "defines.h"
 #include "api.h"
@@ -72,13 +71,7 @@ GFX_Fonts font;
 
 static struct PWR_Context {
 	int initialized;
-	
-	int can_sleep;
 	int can_poweroff;
-	int can_autosleep;
-	int requested_sleep;
-	int requested_wake;
-	
 } pwr = {0};
 
 ///////////////////////////////
@@ -185,14 +178,6 @@ void GFX_setVsync(int vsync) {
 	gfx.vsync = vsync;
 }
 
-int GFX_hdmiChanged(void) {
-	static int had_hdmi = -1;
-	int has_hdmi = GetHDMI();
-	if (had_hdmi==-1) had_hdmi = has_hdmi;
-	if (had_hdmi==has_hdmi) return 0;
-	had_hdmi = has_hdmi;
-	return 1;
-}
 
 #define FRAME_BUDGET 17 // 60fps
 static uint32_t frame_start = 0;
@@ -1367,33 +1352,6 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void) {
 	
 	if (lid.has_lid && PLAT_lidChanged(NULL)) pad.just_released |= BTN_SLEEP;
 }
-FALLBACK_IMPLEMENTATION int PLAT_shouldWake(void) {
-	int lid_open = 1; // assume open by default
-	if (lid.has_lid && PLAT_lidChanged(&lid_open) && lid_open) return 1;
-	
-	
-	SDL_Event event;
-	while (SDL_PollEvent(&event)) {
-		if (event.type==SDL_KEYUP) {
-			uint8_t code = event.key.keysym.scancode;
-			if ((BTN_WAKE==BTN_POWER && code==CODE_POWER) || (BTN_WAKE==BTN_MENU && (code==CODE_MENU || code==CODE_MENU_ALT))) {
-				// ignore input while lid is closed
-				if (lid.has_lid && !lid.is_open) return 0;  // do it here so we eat the input
-				return 1;
-			}
-		}
-		else if (event.type==SDL_JOYBUTTONUP) {
-			uint8_t joy = event.jbutton.button;
-			if ((BTN_WAKE==BTN_POWER && joy==JOY_POWER) || (BTN_WAKE==BTN_MENU && (joy==JOY_MENU || joy==JOY_MENU_ALT))) {
-				// ignore input while lid is closed
-				if (lid.has_lid && !lid.is_open) return 0;  // do it here so we eat the input
-				return 1;
-			}
-		} 
-	}
-	return 0;
-}
-
 int PAD_anyJustPressed(void)	{ return pad.just_pressed!=BTN_NONE; }
 int PAD_anyPressed(void)		{ return pad.is_pressed!=BTN_NONE; }
 int PAD_anyJustReleased(void)	{ return pad.just_released!=BTN_NONE; }
@@ -1404,7 +1362,7 @@ int PAD_justReleased(int btn)	{ return pad.just_released & btn; }
 int PAD_justRepeated(int btn)	{ return pad.just_repeated & btn; }
 
 int PAD_tappedMenu(uint32_t now) {
-	#define MENU_DELAY 250 // also in PWR_update()
+	#define MENU_DELAY 250 // tap window in ms
 	static uint32_t menu_start = 0;
 	static int ignore_menu = 0; 
 	if (PAD_justPressed(BTN_MENU)) {
@@ -1420,13 +1378,7 @@ int PAD_tappedMenu(uint32_t now) {
 
 
 void PWR_init(void) {
-	pwr.can_sleep = 1;
 	pwr.can_poweroff = 1;
-	pwr.can_autosleep = 1;
-
-	pwr.requested_sleep = 0;
-	pwr.requested_wake = 0;
-
 	pwr.initialized = 1;
 }
 void PWR_quit(void) {
@@ -1434,51 +1386,19 @@ void PWR_quit(void) {
 }
 
 
-void PWR_update(int* _dirty, PWR_callback_t before_sleep, PWR_callback_t after_sleep) {
-	int dirty = _dirty ? *_dirty : 0;
-
-	static uint32_t last_input_at = 0; // timestamp of last input (autosleep)
+// Power buttons only: sleeping belongs to the frontends' idle path.
+void PWR_update(void) {
 	static uint32_t power_pressed_at = 0; // timestamp when power button was just pressed
 
 	uint32_t now = SDL_GetTicks();
-	if (PAD_anyPressed() || last_input_at==0) last_input_at = now;
 
 	if (PAD_justReleased(BTN_POWEROFF) || (power_pressed_at && now-power_pressed_at>=1000)) {
-		if (before_sleep) before_sleep();
 		PWR_powerOff();
 	}
 
 	if (PAD_justPressed(BTN_POWER)) {
 		power_pressed_at = now;
 	}
-
-	#define SLEEP_DELAY 30000 // 30 seconds
-	if (now-last_input_at>=SLEEP_DELAY && PWR_preventAutosleep()) last_input_at = now;
-
-	if (
-		pwr.requested_sleep || // hardware requested sleep
-		now-last_input_at>=SLEEP_DELAY || // autosleep
-		(pwr.can_sleep && PAD_justReleased(BTN_SLEEP)) // manual sleep
-	) {
-		pwr.requested_sleep = 0;
-		if (before_sleep) before_sleep();
-		PWR_fauxSleep();
-		if (after_sleep) after_sleep();
-
-		last_input_at = now = SDL_GetTicks();
-		power_pressed_at = 0;
-		dirty = 1;
-	}
-
-	if (_dirty) *_dirty = dirty;
-}
-
-// TODO: this isn't whether it can sleep but more if it should sleep in response to the sleep button
-void PWR_disableSleep(void) {
-	pwr.can_sleep = 0;
-}
-void PWR_enableSleep(void) {
-	pwr.can_sleep = 1;
 }
 
 void PWR_disablePowerOff(void) {
@@ -1487,15 +1407,7 @@ void PWR_disablePowerOff(void) {
 void PWR_powerOff(void) {
 	if (pwr.can_poweroff) {
 		
-		int w = FIXED_WIDTH;
-		int h = FIXED_HEIGHT;
-		int p = FIXED_PITCH;
-		if (GetHDMI()) {
-			w = HDMI_WIDTH;
-			h = HDMI_HEIGHT;
-			p = HDMI_PITCH;
-		}
-		gfx.screen = GFX_resize(w,h,p);
+		gfx.screen = GFX_resize(FIXED_WIDTH, FIXED_HEIGHT, FIXED_PITCH);
 		
 		char* msg;
 		if (HAS_POWER_BUTTON || HAS_POWEROFF_BUTTON) msg = exists(AUTO_RESUME_PATH) ? "Quicksave created,\npowering off" : "Powering off";
@@ -1511,54 +1423,10 @@ void PWR_powerOff(void) {
 	}
 }
 
-static void PWR_enterSleep(void) {
-	SDL_PauseAudio(1);
-	PLAT_clearVideo(gfx.screen);
-	PLAT_flip(gfx.screen, 0);
-	sync();
-}
-static void PWR_exitSleep(void) {
-	SDL_PauseAudio(0);
-	sync();
-}
-
-static void PWR_waitForWake(void) {
-	uint32_t sleep_ticks = SDL_GetTicks();
-	while (!PAD_wake()) {
-		if (pwr.requested_wake) {
-			pwr.requested_wake = 0;
-			break;
-		}
-		SDL_Delay(200);
-		if (pwr.can_poweroff && SDL_GetTicks()-sleep_ticks>=120000) PWR_powerOff();
-	}
-	
-	return;
-}
-void PWR_fauxSleep(void) {
-	GFX_clear(gfx.screen);
-	PAD_reset();
-	PWR_enterSleep();
-	PWR_waitForWake();
-	PWR_exitSleep();
-	PAD_reset();
-}
-
-void PWR_disableAutosleep(void) {
-	pwr.can_autosleep = 0;
-}
-void PWR_enableAutosleep(void) {
-	pwr.can_autosleep = 1;
-}
-int PWR_preventAutosleep(void) {
-	return !pwr.can_autosleep || GetHDMI();
-}
-
 // updated by PWR_updateBatteryStatus()
 
 ///////////////////////////////
 
-// TODO: tmp? move to individual platforms or allow overriding like PAD_poll/PAD_wake?
 int PLAT_setDateTime(int y, int m, int d, int h, int i, int s) {
 	char cmd[512];
 	sprintf(cmd, "date -s '%d-%d-%d %d:%d:%d'; hwclock --utc -w", y,m,d,h,i,s);

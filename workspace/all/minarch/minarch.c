@@ -48,6 +48,23 @@ static int screen_scaling = SCALE_ASPECT;
 static int screen_effect = EFFECT_NONE;
 static int prevent_tearing = 1; // lenient
 static int show_debug = 0;
+
+// Idle handling, fed by the option table and read by both loops.
+static int idle_dim_after = IDLE_DIM_DEFAULT;
+static int idle_sleep_after = IDLE_SLEEP_DEFAULT;
+static int idle_in_game_sleep = 0;
+static unsigned long idle_last_input = 0;
+static volatile int idle_input = 0;
+static int idle_stage = 0;
+static int menu_park = 0; // the game parked; the menu consumes this on entry
+// Shared idle state for the menu and its option screens (one timer across them).
+static unsigned long menu_idle_last = 0;
+static int menu_idle_stage = 0;        // 0 awake, 1 dimmed, 2 standby
+static unsigned long menu_idle_standby = 0;
+static int menu_sleeping = 0;          // set by SleepExit, ends every menu loop
+// Warm window after the screen blanks: the process stays alive this long, so a
+// wake returns to the menu without reloading the core.
+#define IDLE_STANDBY_MS (60u * 1000)
 static int max_ff_speed = 3; // 4x
 static int fast_forward = 0;
 static int has_custom_controllers = 0;
@@ -628,6 +645,24 @@ static char* tearing_labels[] = {
 	"Strict",
 	NULL
 };
+// Idle intervals: the labels and the seconds they mean. The ranges are
+// arbitrary, a sane spread for the timers rather than a UI constraint.
+static char* dim_after_labels[] = {
+	"Off",
+	"1 min",
+	"2 min",
+	"5 min",
+	NULL
+};
+static int dim_after_seconds[] = { 0, 60, 120, 300 };
+static char* sleep_after_labels[] = {
+	"Off",
+	"10 min",
+	"30 min",
+	"60 min",
+	NULL
+};
+static int sleep_after_seconds[] = { 0, 600, 1800, 3600 };
 static char* max_ff_labels[] = {
 	"None",
 	"2x",
@@ -649,6 +684,9 @@ enum {
 	FE_OPT_THREAD,
 	FE_OPT_DEBUG,
 	FE_OPT_MAXFF,
+	FE_OPT_DIM,
+	FE_OPT_SLEEP,
+	FE_OPT_INGAME,
 	FE_OPT_COUNT,
 };
 
@@ -881,6 +919,36 @@ static struct Config {
 				.values = max_ff_labels,
 				.labels = max_ff_labels,
 			},
+			[FE_OPT_DIM] = {
+				.key	= "idle_dim_after",
+				.name	= "Dim After",
+				.desc	= "Dim the screen after a period of inactivity.",
+				.default_value = 2, // 2 min
+				.value = 2,
+				.count = ARRAY_LEN(dim_after_seconds),
+				.values = dim_after_labels,
+				.labels = dim_after_labels,
+			},
+			[FE_OPT_SLEEP] = {
+				.key	= "idle_sleep_after",
+				.name	= "Sleep Timer",
+				.desc	= "Press any key to wake up.",
+				.default_value = 1, // 10 min
+				.value = 1,
+				.count = ARRAY_LEN(sleep_after_seconds),
+				.values = sleep_after_labels,
+				.labels = sleep_after_labels,
+			},
+			[FE_OPT_INGAME] = {
+				.key	= "idle_in_game_sleep",
+				.name	= "In-Game Sleep & Quit",
+				.desc	= "When the menu is open, Sleep Timer saves core state and exits, restarting itself on wake up.\nThis option applies the same behaviour when the menu is closed.",
+				.default_value = 0,
+				.value = 0,
+				.count = 2,
+				.values = onoff_labels,
+				.labels = onoff_labels,
+			},
 			[FE_OPT_COUNT] = {NULL}
 		}
 	},
@@ -954,6 +1022,16 @@ static void Config_syncFrontend(char* key, int value) {
 	else if (exactMatch(key,config.frontend.options[FE_OPT_MAXFF].key)) {
 		max_ff_speed = value;
 		i = FE_OPT_MAXFF;
+	}
+	else if (exactMatch(key,config.frontend.options[FE_OPT_DIM].key)) {
+		i = FE_OPT_DIM;
+	}
+	else if (exactMatch(key,config.frontend.options[FE_OPT_SLEEP].key)) {
+		i = FE_OPT_SLEEP;
+	}
+	else if (exactMatch(key,config.frontend.options[FE_OPT_INGAME].key)) {
+		idle_in_game_sleep = value;
+		i = FE_OPT_INGAME;
 	}
 	if (i==-1) return;
 	Option* option = &config.frontend.options[i];
@@ -1334,7 +1412,9 @@ static void Special_quit(void) {
 
 static  int Option_getValueIndex(Option* item, const char* value) {
 	if (!value) return 0;
-	for (int i=0; i<item->count; i++) {
+	// Stop at the terminator: a count left larger than the label array must not
+	// turn an unrecognised stored value into a NULL dereference.
+	for (int i=0; i<item->count && item->values[i]; i++) {
 		if (!strcmp(item->values[i], value)) return i;
 	}
 	return 0;
@@ -1567,8 +1647,7 @@ static void OptionList_setOptionValue(OptionList* list, const char* key, const c
 
 ///////////////////////////////
 
-static void Menu_beforeSleep(void);
-static void Menu_afterSleep(void);
+static void Menu_quicksave(void);
 
 static void Menu_saveState(void);
 static void Menu_loadState(void);
@@ -1593,8 +1672,13 @@ static int ignore_menu = 0;
 static void input_poll_callback(void) {
 	PAD_poll();
 
+	if (PAD_changed() || PAD_anyPressed()) { // holding a button is still activity
+		idle_last_input = SDL_GetTicks();
+		idle_input = 1;
+	}
+
 	int show_setting = 0;
-	PWR_update(NULL, Menu_beforeSleep, Menu_afterSleep);
+	PWR_update();
 
 	// I _think_ this can stay as is...
 	if (PAD_justPressed(BTN_MENU)) {
@@ -2083,24 +2167,6 @@ static bool environment_callback(unsigned cmd, void *data) { // copied from pico
 		return false;
 	}
 	return true;
-}
-
-///////////////////////////////
-
-static void hdmimon(void) {
-	// handle HDMI change
-	static int had_hdmi = -1;
-	int has_hdmi = GetHDMI();
-	if (had_hdmi==-1) had_hdmi = has_hdmi;
-	if (has_hdmi!=had_hdmi) {
-		had_hdmi = has_hdmi;
-
-		LOG_info("restarting after HDMI change...\n");
-		Menu_beforeSleep();
-		sleep(4);
-		show_menu = 0;
-		quit = 1;
-	}
 }
 
 ///////////////////////////////
@@ -3042,17 +3108,85 @@ void Menu_quit(void) {
 		preview_cache[i] = NULL;
 	}
 }
-void Menu_beforeSleep(void) {
-	// LOG_info("beforeSleep\n");
+// Everything that has to reach the card before the screen goes dark.
+static void Sleep_saveState(void) {
 	SRAM_write();
 	RTC_write();
 	State_autosave();
+}
+// Save everything, then let the caller power off. The resume file doubles as
+// the marker the power-off message keys on.
+static void Menu_quicksave(void) {
+	Sleep_saveState();
 	putFile(AUTO_RESUME_PATH, game.path + strlen(SDCARD_PATH));
 }
-void Menu_afterSleep(void) {
-	// LOG_info("beforeSleep\n");
-	unlink(AUTO_RESUME_PATH);
+
+// Standby: save, blank and start the warm window. The game is paused while the
+// screen is blank, so nothing runs behind it; input returns to the menu.
+static void Sleep_park(void) {
+	LOG_info("idle: park\n");
+	Sleep_saveState();
+	GFX_blankSink(screen);
 }
+
+// Leave standby without sleeping: the process stays and the screen comes back.
+static void Sleep_wake(void) {
+	LOG_info("idle: standby wake\n");
+	PLAT_blank(0);
+	GFX_dimJump(255);
+}
+
+// Save and leave for the launcher, which holds a blank screen until the next
+// input and then resumes this state (slot 9) via auto_resume.
+static void SleepExit(void) {
+	LOG_info("idle: sleep\n");
+	menu_sleeping = 1;
+	// The resume file is written only here, so a crash while parked returns to
+	// the menu instead of relaunching the game.
+	putFile(AUTO_RESUME_PATH, game.path + strlen(SDCARD_PATH));
+	putFile(SLEEP_PATH, "1");
+	sync();
+	GFX_blankSink(screen);
+	quit = 1;
+}
+// The idle step every modal menu runs. Returns 1 once the standby window has
+// expired; the caller then exits. Sleeping from a submenu works because the
+// timer and the stage are shared, not per screen.
+static int Menu_idle(void) {
+	uint32_t now = SDL_GetTicks();
+	if (!menu_idle_last) menu_idle_last = now;
+
+	if (PAD_changed() || PAD_anyPressed()) {
+		menu_idle_last = now;
+		if (menu_idle_stage == 2) { Sleep_wake(); PAD_consume(); }
+		else if (menu_idle_stage) GFX_dimJump(255);
+		menu_idle_stage = 0;
+		return 0;
+	}
+	unsigned long idle = now - menu_idle_last;
+	if (menu_idle_stage < 2 && idle_sleep_after > 0 &&
+	    idle >= (unsigned long)idle_sleep_after * 1000) {
+		Sleep_park();
+		menu_idle_stage = 2;
+		menu_idle_standby = now;
+	}
+	else if (menu_idle_stage == 2) {
+		if (now - menu_idle_standby >= IDLE_STANDBY_MS) return 1;
+	}
+	else if (menu_idle_stage == 0 && idle_dim_after > 0 &&
+	         idle >= (unsigned long)idle_dim_after * 1000) {
+		GFX_dimTo(GFX_DIM_LEVEL, GFX_DIM_MS);
+		menu_idle_stage = 1;
+	}
+	return 0;
+}
+
+// Start the menu timer fresh (ordinary open); the parked case sets its own.
+static void Menu_idleReset(void) {
+	menu_idle_last = SDL_GetTicks();
+	menu_idle_stage = 0;
+}
+
 
 typedef struct MenuList MenuList;
 typedef struct MenuItem MenuItem;
@@ -3098,7 +3232,7 @@ static int Menu_message(char* message, char** pairs) {
 
 		if (PAD_justPressed(BTN_A) || PAD_justPressed(BTN_B)) break;
 		
-		PWR_update(&dirty, Menu_beforeSleep, Menu_afterSleep);
+		PWR_update();
 		
 		if (dirty) {
 			GFX_clear(screen);
@@ -3109,7 +3243,6 @@ static int Menu_message(char* message, char** pairs) {
 		}
 		else GFX_sync();
 		
-		hdmimon();
 	}
 	GFX_setMode(MODE_MENU);
 	return MENU_CALLBACK_NOP; // TODO: this should probably be an arg
@@ -3123,9 +3256,45 @@ static int MenuList_freeItems(MenuList* list, int i) {
 	return MENU_CALLBACK_NOP;
 }
 
+static int Idle_indexFor(const int* values, int n, int v) {
+	for (int i = 0; i < n; i++) if (values[i] == v) return i;
+	return 0;
+}
+
+// Idle intervals live in their own file: the launcher reads it without a core
+// or a config, and these two options are its only writer.
+static void Idle_write(void) {
+	int dn = ARRAY_LEN(dim_after_seconds);
+	int sn = ARRAY_LEN(sleep_after_seconds);
+	int d = config.frontend.options[FE_OPT_DIM].value;
+	int s = config.frontend.options[FE_OPT_SLEEP].value;
+	int g = config.frontend.options[FE_OPT_INGAME].value ? 1 : 0;
+	if (d < 0 || d >= dn) d = Idle_indexFor(dim_after_seconds, dn, IDLE_DIM_DEFAULT);
+	if (s < 0 || s >= sn) s = Idle_indexFor(sleep_after_seconds, sn, IDLE_SLEEP_DEFAULT);
+	idle_dim_after = dim_after_seconds[d];
+	idle_sleep_after = sleep_after_seconds[s];
+	idle_in_game_sleep = g;
+	FILE* f = fopen(IDLE_PATH, "w");
+	if (!f) return;
+	fprintf(f, "dim_after=%d\nsleep_after=%d\nin_game_sleep=%d\n",
+	        idle_dim_after, idle_sleep_after, idle_in_game_sleep);
+	fclose(f);
+}
+static void Idle_syncOptions(void) {
+	idle_dim_after = getCfgInt(IDLE_PATH, "dim_after", IDLE_DIM_DEFAULT);
+	idle_sleep_after = getCfgInt(IDLE_PATH, "sleep_after", IDLE_SLEEP_DEFAULT);
+	idle_in_game_sleep = getCfgInt(IDLE_PATH, "in_game_sleep", 0) ? 1 : 0;
+	config.frontend.options[FE_OPT_DIM].value = Idle_indexFor(dim_after_seconds, ARRAY_LEN(dim_after_seconds), idle_dim_after);
+	config.frontend.options[FE_OPT_SLEEP].value = Idle_indexFor(sleep_after_seconds, ARRAY_LEN(sleep_after_seconds), idle_sleep_after);
+	config.frontend.options[FE_OPT_INGAME].value = idle_in_game_sleep;
+}
+
 static int OptionFrontend_optionChanged(MenuList* list, int i) {
 	MenuItem* item = &list->items[i];
 	Config_syncFrontend(item->key, item->value);
+	if (exactMatch(item->key, config.frontend.options[FE_OPT_DIM].key) ||
+	    exactMatch(item->key, config.frontend.options[FE_OPT_SLEEP].key) ||
+	    exactMatch(item->key, config.frontend.options[FE_OPT_INGAME].key)) Idle_write();
 	return MENU_CALLBACK_NOP;
 }
 static MenuList OptionFrontend_menu = {
@@ -3278,7 +3447,6 @@ int OptionControls_bind(MenuList* list, int i) {
 			}
 		}
 		GFX_sync();
-		hdmimon();
 	}
 	return MENU_CALLBACK_NEXT_ITEM;
 }
@@ -3391,7 +3559,6 @@ static int OptionShortcuts_bind(MenuList* list, int i) {
 			}
 		}
 		GFX_sync();
-		hdmimon();
 	}
 	return MENU_CALLBACK_NEXT_ITEM;
 }
@@ -3463,6 +3630,7 @@ static int OptionSaveChanges_onConfirm(MenuList* list, int i) {
 		}
 		default: {
 			Config_restore();
+			Idle_write();
 			if (config.loaded) message = "Restored console defaults.";
 			else message = "Restored defaults.";
 			break;
@@ -3490,7 +3658,7 @@ static int OptionSaveChanges_openMenu(MenuList* list, int i) {
 }
 
 static int OptionQuicksave_onConfirm(MenuList* list, int i) {
-	Menu_beforeSleep();
+	Menu_quicksave();
 	PWR_powerOff();
 }
 
@@ -3536,7 +3704,7 @@ static int Menu_options(MenuList* list) {
 	OptionSaveChanges_updateDesc();
 	
 	int defer_menu = false;
-	while (show_options) {
+	while (show_options && !menu_sleeping) {
 		if (await_input) {
 			defer_menu = true;
 			list->on_confirm(list, selected);
@@ -3558,6 +3726,16 @@ static int Menu_options(MenuList* list) {
 		GFX_startFrame();
 		PAD_poll();
 		
+		// Same idle rule as the menu: dim, then park, then leave.
+		int was_standby = menu_idle_stage == 2;
+		if (Menu_idle()) {
+			SleepExit();
+			show_options = 0;
+			break;
+		}
+		if (menu_idle_stage == 2) dirty = 0;    // nothing to draw behind a dark screen
+		else if (was_standby) dirty = 1;        // the screen came back: draw now
+
 		if (PAD_justRepeated(BTN_UP)) {
 			selected -= 1;
 			if (selected<0) {
@@ -3668,7 +3846,7 @@ static int Menu_options(MenuList* list) {
 			}
 		}
 		
-		if (!defer_menu) PWR_update(&dirty, Menu_beforeSleep, Menu_afterSleep);
+		if (!defer_menu) PWR_update();
 		
 		if (defer_menu && PAD_justReleased(BTN_MENU)) defer_menu = false;
 		
@@ -3925,7 +4103,6 @@ static int Menu_options(MenuList* list) {
 			dirty = 0;
 		}
 		else GFX_sync();
-		hdmimon();
 	}
 	
 	// GFX_clearAll();
@@ -4226,12 +4403,10 @@ static void Menu_loop(void) {
 	
 	SRAM_write();
 	RTC_write();
-	if (!HAS_POWER_BUTTON) PWR_enableSleep();
 	GFX_setVsync(VSYNC_STRICT);
 	GFX_setEffect(EFFECT_NONE);
 	
 	
-	PWR_enableAutosleep();
 	PAD_reset();
 	
 	// if (!HAS_POWER_BUTTON && !HAS_POWEROFF_BUTTON) {
@@ -4262,13 +4437,32 @@ static void Menu_loop(void) {
 	int dirty = 1;
 	int ignore_menu = 0;
 	int menu_start = 0;
-	
-	
-	while (show_menu) {
+	// Entering the menu from a parked game: the screen is already dark and the
+	// standby window is running. Otherwise the open starts the idle timer.
+	if (menu_park) {
+		menu_park = 0;
+		Sleep_park();
+		menu_idle_stage = 2;
+		menu_idle_last = menu_idle_standby = SDL_GetTicks();
+	}
+	else Menu_idleReset();
+
+	while (show_menu && !menu_sleeping) {
 		GFX_startFrame();
 		uint32_t now = SDL_GetTicks();
 
 		PAD_poll();
+
+		// Idle with the menu open: dim, park, leave. Parking saves and blanks;
+		// the game is paused, so the standby window costs nothing.
+		int was_standby = menu_idle_stage == 2;
+		if (Menu_idle()) {
+			SleepExit();
+			show_menu = 0;
+			break;
+		}
+		if (menu_idle_stage == 2) dirty = 0;    // nothing to draw behind a dark screen
+		else if (was_standby) dirty = 1;        // the screen came back: draw now
 		
 		if (PAD_justPressed(BTN_UP)) {
 			selected -= 1;
@@ -4311,7 +4505,7 @@ static void Menu_loop(void) {
 			Menu_updateState();
 		}
 		
-		if (PAD_justPressed(BTN_B) || (BTN_WAKE!=BTN_MENU && PAD_tappedMenu(now))) {
+		if (PAD_justPressed(BTN_B) || PAD_tappedMenu(now)) {
 			status = STATUS_CONT;
 			show_menu = 0;
 		}
@@ -4374,7 +4568,7 @@ static void Menu_loop(void) {
 			if (!show_menu) break;
 		}
 
-		PWR_update(&dirty, Menu_beforeSleep, Menu_afterSleep);
+		PWR_update();
 		
 		if (dirty) {
 			GFX_clear(screen);
@@ -4408,7 +4602,6 @@ static void Menu_loop(void) {
 			});
 			SDL_FreeSurface(text);
 			
-			GFX_blitButtonGroup((char*[]){ BTN_SLEEP==BTN_POWER?"POWER":"MENU","SLEEP", NULL }, 0, screen, 0);
 			GFX_blitButtonGroup((char*[]){ "B","BACK", "A","OKAY", NULL }, 1, screen, 1);
 			
 			// list
@@ -4526,7 +4719,6 @@ static void Menu_loop(void) {
 			dirty = 0;
 		}
 		else GFX_sync();
-		hdmimon();
 	}
 	
 	
@@ -4535,6 +4727,11 @@ static void Menu_loop(void) {
 	GFX_clearAll();
 	
 	if (!quit) {
+		// Back in the game: the menu's timer and any dim do not apply here.
+		idle_last_input = SDL_GetTicks();
+		idle_stage = 0;
+		GFX_dimJump(255);
+		PLAT_blank(0);
 		if (restore_w!=DEVICE_WIDTH || restore_h!=DEVICE_HEIGHT) {
 			screen = GFX_resize(restore_w,restore_h,restore_p);
 		}
@@ -4544,7 +4741,6 @@ static void Menu_loop(void) {
 		
 		
 		GFX_setVsync(prevent_tearing);
-		if (!HAS_POWER_BUTTON) PWR_disableSleep();
 
 		if (thread_video) {
 			pthread_mutex_lock(&core_mx);
@@ -4557,7 +4753,6 @@ static void Menu_loop(void) {
 	SDL_FreeSurface(menu.bitmap);
 	menu.bitmap = NULL;
 	SDL_FreeSurface(backing);
-	PWR_disableAutosleep();
 }
 
 // TODO: move to PWR_*?
@@ -4673,13 +4868,13 @@ int main(int argc , char* argv[]) {
 
 	screen = GFX_init(MODE_MENU);
 	PAD_init();
+	PAD_flush();
 	DEVICE_WIDTH = screen->w;
 	DEVICE_HEIGHT = screen->h;
 	DEVICE_PITCH = screen->pitch;
 	// LOG_info("DEVICE_SIZE: %ix%i (%i)\n", DEVICE_WIDTH,DEVICE_HEIGHT,DEVICE_PITCH);
 	
 	PWR_init();
-	if (!HAS_POWER_BUTTON) PWR_disableSleep();
 	MSG_init();
 	
 	// Overrides_init();
@@ -4707,6 +4902,7 @@ int main(int argc , char* argv[]) {
 	Core_load();
 	Input_init(NULL);
 	Config_readOptions(); // but others load and report options later (eg. nes)
+	Idle_syncOptions();
 	Config_readControls(); // restore controls (after the core has reported its defaults)
 	Config_free();
 		
@@ -4715,6 +4911,13 @@ int main(int argc , char* argv[]) {
 	Menu_init();
 	State_resume();
 	Menu_initState(); // make ready for state shortcuts
+
+	// A sleep wake lands in the menu, where the game was parked and paused.
+	// Normal launches start the game, so the launcher marks the wake.
+	if (getenv("MINUI_WAKE")) {
+		LOG_info("resume: opening menu\n");
+		show_menu = 1;
+	}
 	
 	if (thread_video) {
 		core_mx = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER;
@@ -4722,7 +4925,6 @@ int main(int argc , char* argv[]) {
 		pthread_create(&core_pt, NULL, &coreThread, NULL);
 	}
 	
-	PWR_disableAutosleep();
 	
 	// force a vsync immediately before loop
 	// for better frame pacing?
@@ -4730,7 +4932,9 @@ int main(int argc , char* argv[]) {
 	GFX_flip(screen);
 	
 	Special_init(); // after config
+	idle_last_input = SDL_GetTicks();
 	
+	PAD_flush(); // nothing pressed during load belongs to the game
 	sec_start = SDL_GetTicks();
 	while (!quit) {
 		GFX_startFrame();
@@ -4753,7 +4957,34 @@ int main(int argc , char* argv[]) {
 			pthread_mutex_unlock(&core_mx);
 		}
 		
-		if (show_menu) Menu_loop();
+		if (show_menu) {
+			Menu_loop();
+		}
+		else {
+			// In-game idle: dim, then park in the menu, which pauses the game
+			// and owns the blank screen and the standby window.
+			uint32_t inow = SDL_GetTicks();
+			if (idle_input) {
+				idle_input = 0;
+				if (idle_stage) {
+					GFX_dimJump(255);
+					idle_stage = 0;
+					LOG_info("idle: game wake\n");
+				}
+			}
+			else if (idle_in_game_sleep && idle_sleep_after > 0 &&
+			         inow - idle_last_input >= (unsigned long)idle_sleep_after * 1000) {
+				LOG_info("idle: game park\n");
+				menu_park = 1;
+				show_menu = 1;
+			}
+			else if (idle_stage == 0 && idle_dim_after > 0 &&
+			         inow - idle_last_input >= (unsigned long)idle_dim_after * 1000) {
+				GFX_dimTo(GFX_DIM_LEVEL, GFX_DIM_MS);
+				idle_stage = 1;
+				LOG_info("idle: game dim\n");
+			}
+		}
 		
 		if (toggle_thread) {
 			toggle_thread = 0;
@@ -4784,7 +5015,6 @@ int main(int argc , char* argv[]) {
 		}
 		// LOG_info("frame duration: %ims\n", SDL_GetTicks()-frame_start);
 		
-		hdmimon();
 	}
 	
 	Menu_quit();
