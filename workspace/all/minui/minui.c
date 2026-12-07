@@ -1609,7 +1609,7 @@ int main (int argc, char *argv[]) {
 					
 					if (release_txt->w>l_width) l_width = release_txt->w;
 					if (commit_txt->w>l_width) l_width = commit_txt->w;
-					if (key_txt->w>l_width) l_width = commit_txt->w;
+					if (key_txt->w>l_width) l_width = key_txt->w;
 
 					if (version_txt->w>r_width) r_width = version_txt->w;
 					if (hash_txt->w>r_width) r_width = hash_txt->w;
@@ -1619,7 +1619,9 @@ int main (int argc, char *argv[]) {
 					int x = l_width + SCALE1(8);
 					int w = x + r_width;
 					int h = SCALE1(VERSION_LINE_HEIGHT*4);
-					version = SDL_CreateRGBSurface(0,w,h,16,0,0,0,0);
+					version = SDL_CreateRGBSurface(0,w,h,16,
+						screen->format->Rmask, screen->format->Gmask,
+						screen->format->Bmask, screen->format->Amask);
 					
 					SDL_BlitSurface(release_txt, NULL, version, &(SDL_Rect){0, 0});
 					SDL_BlitSurface(version_txt, NULL, version, &(SDL_Rect){x,0});
