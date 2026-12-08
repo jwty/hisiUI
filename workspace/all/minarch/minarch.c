@@ -833,10 +833,10 @@ enum {
 
 static inline char* getScreenScalingDesc(void) {
 	if (GFX_supportsOverscan()) {
-		return "Native uses integer scaling. Aspect uses core\nreported aspect ratio. Fullscreen has non-square\npixels. Cropped is integer scaled then cropped.";
+		return "Native uses integer scaling. Aspect uses core reported aspect ratio. Fullscreen has non-square pixels. Cropped is integer scaled then cropped.";
 	}
 	else {
-		return "Native uses integer scaling.\nAspect uses core reported aspect ratio.\nFullscreen has non-square pixels.";
+		return "Native uses integer scaling. Aspect uses core reported aspect ratio. Fullscreen has non-square pixels.";
 	}
 }
 static inline int getScreenScalingCount(void) {
@@ -872,7 +872,7 @@ static struct Config {
 			[FE_OPT_EFFECT] = {
 				.key	= "minarch_screen_effect",
 				.name	= "Screen Effect",
-				.desc	= "Grid simulates an LCD grid.\nLine simulates CRT scanlines.\nEffects usually look best at native scaling.",
+				.desc	= "Grid simulates an LCD grid. Line simulates CRT scanlines. Effects usually look best at native scaling.",
 				.default_value = 0,
 				.value = 0,
 				.count = 3,
@@ -882,7 +882,7 @@ static struct Config {
 			[FE_OPT_TEARING] = {
 				.key	= "minarch_prevent_tearing",
 				.name	= "Prevent Tearing",
-				.desc	= "Wait for vsync before drawing the next frame.\nLenient only waits when within frame budget.\nStrict always waits.",
+				.desc	= "Wait for vsync before drawing the next frame. Lenient only waits when within frame budget. Strict always waits.",
 				.default_value = VSYNC_LENIENT,
 				.value = VSYNC_LENIENT,
 				.count = 3,
@@ -892,7 +892,7 @@ static struct Config {
 			[FE_OPT_THREAD] = {
 				.key	= "minarch_thread_video",
 				.name	= "Prioritize Audio",
-				.desc	= "Can eliminate crackle but\nmay cause dropped frames.\nOnly turn on if necessary.",
+				.desc	= "Can eliminate crackle but may cause dropped frames. Only turn on if necessary.",
 				.default_value = 0,
 				.value = 0,
 				.count = 2,
@@ -902,7 +902,7 @@ static struct Config {
 			[FE_OPT_DEBUG] = {
 				.key	= "minarch_debug_hud",
 				.name	= "Debug HUD",
-				.desc	= "Show frames per second, cpu load,\nresolution, and scaler information.",
+				.desc	= "Show frames per second, cpu load, resolution, and scaler information.",
 				.default_value = 0,
 				.value = 0,
 				.count = 2,
@@ -912,7 +912,7 @@ static struct Config {
 			[FE_OPT_MAXFF] = {
 				.key	= "minarch_max_ff_speed",
 				.name	= "Max FF Speed",
-				.desc	= "Fast forward will not exceed the\nselected speed (but may be less\ndepending on game and emulator).",
+				.desc	= "Fast forward will not exceed the selected speed (but may be less depending on game and emulator).",
 				.default_value = 3, // 4x
 				.value = 3, // 4x
 				.count = 8,
@@ -1473,10 +1473,7 @@ static void OptionList_init(const struct retro_core_option_definition *defs) {
 				strncpy(item->full, item->desc, len);
 				// item->desc[len-1] = '\0';
 				
-				// One width for the list line and the detail view; each
-				// call caps its own line count.
 				int wrap_width = DEVICE_WIDTH - SCALE1(PADDING*2);
-				GFX_wrapText(font.tiny, item->desc, wrap_width, 2);
 				GFX_wrapText(font.medium, item->full, wrap_width, 7);
 			}
 		
@@ -3216,7 +3213,6 @@ enum {
 };
 typedef struct MenuList {
 	int type;
-	int max_width; // cached on first draw
 	char* desc;
 	MenuItem* items;
 	MenuList_callback_t on_confirm;
@@ -3472,8 +3468,7 @@ static int OptionControls_optionChanged(MenuList* list, int i) {
 }
 static MenuList OptionControls_menu = {
 	.type = MENU_INPUT,
-	.desc = "Press A to set and X to clear."
-		"\nSupports single button and MENU+button." // TODO: not supported on nano because POWER doubles as MENU
+	.desc = "Supports single button and MENU+button."
 	,
 	.on_confirm = OptionControls_bind,
 	.on_change = OptionControls_unbind,
@@ -3571,8 +3566,7 @@ static int OptionShortcuts_unbind(MenuList* list, int i) {
 }
 static MenuList OptionShortcuts_menu = {
 	.type = MENU_INPUT,
-	.desc = "Press A to set and X to clear." 
-		"\nSupports single button and MENU+button." // TODO: not supported on nano because POWER doubles as MENU
+	.desc = "Supports single button and MENU+button."
 	,
 	.on_confirm = OptionShortcuts_bind,
 	.on_change = OptionShortcuts_unbind,
@@ -3657,6 +3651,12 @@ static int OptionSaveChanges_openMenu(MenuList* list, int i) {
 	return MENU_CALLBACK_NOP;
 }
 
+static int Option_opensMenu(MenuList_callback_t cb) {
+	return cb == OptionFrontend_openMenu || cb == OptionEmulator_openMenu ||
+	       cb == OptionControls_openMenu || cb == OptionShortcuts_openMenu ||
+	       cb == OptionSaveChanges_openMenu;
+}
+
 static int OptionQuicksave_onConfirm(MenuList* list, int i) {
 	Menu_quicksave();
 	PWR_powerOff();
@@ -3682,6 +3682,21 @@ static void OptionSaveChanges_updateDesc(void) {
 
 #define OPTION_PADDING 8
 
+// Vertical capsule: the caps are drawn from spans so the radius follows the
+// width instead of a fixed asset corner.
+static void Menu_capsule(SDL_Surface* screen, Uint32 color, int x, int y, int w, int h)
+{
+	int r = w / 2;
+	for (int i = 0; i < r; i++) {
+		int dy = r - 1 - i;
+		int dx = 0;
+		while ((dx + 1) * (dx + 1) + dy * dy <= r * r) dx++;
+		SDL_FillRect(screen, &(SDL_Rect){x + r - dx, y + i, 2 * dx, 1}, color);
+		SDL_FillRect(screen, &(SDL_Rect){x + r - dx, y + h - 1 - i, 2 * dx, 1}, color);
+	}
+	SDL_FillRect(screen, &(SDL_Rect){x, y + r, w, h - 2 * r}, color);
+}
+
 static int Menu_options(MenuList* list) {
 	MenuItem* items = list->items;
 	int type = list->type;
@@ -3692,7 +3707,9 @@ static int Menu_options(MenuList* list) {
 	int await_input = 0;
 	
 	// dependent on option list offset top and bottom, eg. the gray triangles
-	int max_visible_options = (screen->h - ((SCALE1(PADDING + PILL_SIZE) * 2) + SCALE1(BUTTON_SIZE))) / SCALE1(BUTTON_SIZE); // 7 for 480, 10 for 720
+	// One row is reserved for the description that sits between the list and
+	// the hints (the top band stays free for a status pill).
+	int max_visible_options = (screen->h - ((SCALE1(PADDING + PILL_SIZE) * 2) + SCALE1(BUTTON_SIZE * 2))) / SCALE1(BUTTON_SIZE);
 	
 	int count;
 	for (count=0; items[count].name; count++);
@@ -3857,22 +3874,12 @@ static int Menu_options(MenuList* list) {
 			char* desc = NULL;
 			SDL_Surface* text;
 
+			// One width for every options screen.
+			int scrolling = count > max_visible_options;
+			int mw = screen->w - SCALE1(PADDING * 2) - (scrolling ? SCALE1(8) + SCALE1(6) : 0);
+			int ox = SCALE1(PADDING);
+
 			if (type==MENU_LIST) {
-				int mw = list->max_width;
-				if (!mw) {
-					// get the width of the widest item
-					for (int i=0; i<count; i++) {
-						MenuItem* item = &items[i];
-						int w = 0;
-						TTF_SizeUTF8(font.small, item->name, &w, NULL);
-						w += SCALE1(OPTION_PADDING*2);
-						if (w>mw) mw = w;
-					}
-					// cache the result
-					list->max_width = mw = MIN(mw, screen->w - SCALE1(PADDING *2));
-				}
-				
-				int ox = (screen->w - mw) / 2;
 				int oy = SCALE1(PADDING + PILL_SIZE);
 				int selected_row = selected - start;
 				for (int i=start,j=0; i<end; i++,j++) {
@@ -3905,13 +3912,7 @@ static int Menu_options(MenuList* list) {
 				}
 			}
 			else if (type==MENU_FIXED) {
-				// NOTE: no need to calculate max width
-				int mw = screen->w - SCALE1(PADDING*2);
-				// int lw,rw;
-				// lw = rw = mw / 2;
-				int ox,oy;
-				ox = oy = SCALE1(PADDING);
-				oy += SCALE1(PILL_SIZE);
+				int oy = SCALE1(PADDING + PILL_SIZE);
 				
 				int selected_row = selected - start;
 				for (int i=start,j=0; i<end; i++,j++) {
@@ -3962,38 +3963,6 @@ static int Menu_options(MenuList* list) {
 				}
 			}
 			else if (type==MENU_VAR || type==MENU_INPUT) {
-				int mw = list->max_width;
-				if (!mw) {
-					// get the width of the widest row
-					int mrw = 0;
-					for (int i=0; i<count; i++) {
-						MenuItem* item = &items[i];
-						int w = 0;
-						int lw = 0;
-						int rw = 0;
-						TTF_SizeUTF8(font.small, item->name, &lw, NULL);
-						
-						// every value list in an input table is the same
-						// so only calculate rw for the first item...
-						if (!mrw || type!=MENU_INPUT) {
-							for (int j=0; item->values[j]; j++) {
-								TTF_SizeUTF8(font.tiny, item->values[j], &rw, NULL);
-								if (lw+rw>w) w = lw+rw;
-								if (rw>mrw) mrw = rw;
-							}
-						}
-						else {
-							w = lw + mrw;
-						}
-						w += SCALE1(OPTION_PADDING*4);
-						if (w>mw) mw = w;
-					}
-					fflush(stdout);
-					// cache the result
-					list->max_width = mw = MIN(mw, screen->w - SCALE1(PADDING *2));
-				}
-				
-				int ox = (screen->w - mw) / 2;
 				int oy = SCALE1(PADDING + PILL_SIZE);
 				int selected_row = selected - start;
 				for (int i=start,j=0; i<end; i++,j++) {
@@ -4044,26 +4013,31 @@ static int Menu_options(MenuList* list) {
 				}
 			}
 			
-			if (count>max_visible_options) {
-				#define SCROLL_WIDTH 24
-				#define SCROLL_HEIGHT 4
-				int ox = (screen->w - SCALE1(SCROLL_WIDTH))/2;
-				int oy = SCALE1((PILL_SIZE - SCROLL_HEIGHT) / 2);
-				if (start>0) GFX_blitAsset(ASSET_SCROLL_UP,   NULL, screen, &(SDL_Rect){ox, SCALE1(PADDING) + oy});
-				if (end<count) GFX_blitAsset(ASSET_SCROLL_DOWN, NULL, screen, &(SDL_Rect){ox, screen->h - SCALE1(PADDING + PILL_SIZE + BUTTON_SIZE) + oy});
+			// Scrollbar along the right edge of the list: a track as tall as
+			// its window, a thumb proportional to what is visible.
+			if (scrolling) {
+				int bx = ox + mw + SCALE1(6);
+				int by = SCALE1(PADDING + PILL_SIZE);
+				int bw = SCALE1(8);
+				int bh = max_visible_options * SCALE1(BUTTON_SIZE);
+				int th = bh * max_visible_options / count;
+				if (th < SCALE1(BUTTON_SIZE)) th = SCALE1(BUTTON_SIZE);
+				int ty = by + (bh - th) * start / (count - max_visible_options);
+				Menu_capsule(screen, RGB_DARK_GRAY, bx, by, bw, bh);
+				Menu_capsule(screen, RGB_WHITE, bx, ty, bw, th);
 			}
 			
 			if (!desc && list->desc) desc = list->desc;
 			
 			if (desc) {
-				// Normalise hand-broken help text: wrap to the screen, keeping
-				// the first break as a paragraph break and joining the rest.
+				// Descriptions are authored as one line; a newline is a
+				// deliberate paragraph break. Keep the first, join the rest.
 				char* text = NULL;
 				if (type==MENU_FIXED || type==MENU_VAR) {
 					text = calloc(1, strlen(desc) + 1);
 					if (text) {
 						strcpy(text, desc);
-						int width = screen->w - SCALE1(PADDING*2);
+						int width = mw - SCALE1(OPTION_PADDING*2);
 						char* brk = strchr(text, '\n');
 						if (!brk) {
 							GFX_wrapText(font.tiny, text, width, 2);
@@ -4091,12 +4065,41 @@ static int Menu_options(MenuList* list) {
 				}
 				int w,h;
 				GFX_sizeText(font.tiny, desc, SCALE1(12), &w,&h);
+				// Centre the text in the band between the list and the hints, so
+				// it is not glued to the pills when the list is full.
+				int hint_top = screen->h - SCALE1(PADDING + PILL_SIZE);
+				int list_bottom = SCALE1(PADDING + PILL_SIZE) + max_visible_options * SCALE1(BUTTON_SIZE);
+				int slack = (hint_top - list_bottom - h) / 2;
+				if (slack < SCALE1(BUTTON_MARGIN)) slack = SCALE1(BUTTON_MARGIN);
 				GFX_blitText(font.tiny, desc, SCALE1(12), COLOR_WHITE, screen, &(SDL_Rect){
-					(screen->w - w) / 2,
-					screen->h - SCALE1(PADDING) - h,
+					ox + SCALE1(OPTION_PADDING),
+					hint_top - slack - h,
 					w,h
-				});
+				}, 1);
 				free(text);
+			}
+
+			// Hints follow what the highlighted row does.
+			MenuItem* sel = &items[selected];
+			if (type == MENU_INPUT) {
+				GFX_blitButtonGroup((char*[]){ "X","CLEAR", NULL }, 0, screen, 0);
+				GFX_blitButtonGroup((char*[]){ "B","BACK", "A","SET", NULL }, 1, screen, 1);
+			}
+			else {
+				if (sel->values && sel->values != button_labels)
+					GFX_blitButtonGroup((char*[]){ "L/R","CHANGE", NULL }, 0, screen, 0);
+				char* action = NULL;
+				if (sel->submenu || (sel->on_confirm && Option_opensMenu(sel->on_confirm))) action = "OPEN";
+				else if (sel->on_confirm) action = "OKAY";
+				else if (list->on_confirm) {
+					if (list->on_confirm == OptionEmulator_optionDetail) {
+						Option* option = sel->key ? OptionList_getOption(&config.core, sel->key) : NULL;
+						if (option && option->full) action = "DETAILS";
+					}
+					else action = "OKAY";
+				}
+				if (action) GFX_blitButtonGroup((char*[]){ "B","BACK", "A",action, NULL }, 1, screen, 1);
+				else GFX_blitButtonGroup((char*[]){ "B","BACK", NULL }, 0, screen, 1);
 			}
 			
 			GFX_flip(screen);

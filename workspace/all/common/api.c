@@ -805,7 +805,7 @@ int GFX_blitButtonGroup(char** pairs, int primary, SDL_Surface* dst, int align_r
 	
 	ow += SCALE1(BUTTON_MARGIN);
 	if (align_right) ox -= ow;
-	GFX_blitPill(gfx.mode==MODE_MAIN ? ASSET_DARK_GRAY_PILL : ASSET_BLACK_PILL, dst, &(SDL_Rect){
+	GFX_blitPill(ASSET_DARK_GRAY_PILL, dst, &(SDL_Rect){
 		ox,
 		oy,
 		ow,
@@ -862,7 +862,7 @@ void GFX_sizeText(TTF_Font* font, char* str, int leading, int* w, int* h) {
 	free(line);
 	*w = mw;
 }
-void GFX_blitText(TTF_Font* font, char* str, int leading, SDL_Color color, SDL_Surface* dst, SDL_Rect* dst_rect) {
+void GFX_blitText(TTF_Font* font, char* str, int leading, SDL_Color color, SDL_Surface* dst, SDL_Rect* dst_rect, int left) {
 	if (dst_rect==NULL) dst_rect = &(SDL_Rect){0,0,dst->w,dst->h};
 	
 	char* lines[MAX_TEXT_LINES];
@@ -891,7 +891,7 @@ void GFX_blitText(TTF_Font* font, char* str, int leading, SDL_Color color, SDL_S
 		if (len) {
 			text = TTF_RenderUTF8_Blended(font, line, color);
 			if (text) {
-				SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){x+((dst_rect->w-text->w)/2),y+(i*leading)});
+				SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){x+(left?0:((dst_rect->w-text->w)/2)),y+(i*leading)});
 				SDL_FreeSurface(text);
 			}
 		}

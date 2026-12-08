@@ -192,7 +192,7 @@ int GFX_blitButtonGroup(char** hints, int primary, SDL_Surface* dst, int align_r
 
 int GFX_textOffsetY(TTF_Font* font, int row_height);
 void GFX_sizeText(TTF_Font* font, char* str, int leading, int* w, int* h);
-void GFX_blitText(TTF_Font* font, char* str, int leading, SDL_Color color, SDL_Surface* dst, SDL_Rect* dst_rect);
+void GFX_blitText(TTF_Font* font, char* str, int leading, SDL_Color color, SDL_Surface* dst, SDL_Rect* dst_rect, int left);
 
 ///////////////////////////////
 
