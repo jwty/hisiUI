@@ -160,7 +160,9 @@ void PLAT_setDim(int level) {
 // Blank the sink (video and audio) or restore it. The keeper owns the bit and
 // applies whatever this file says, so repeating a state is harmless.
 void PLAT_blank(int blank) {
-	int fd = open(AVMUTE_STATE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	// Write beside it and rename, so the keeper never reads a truncated file.
+	char tmp[] = AVMUTE_STATE ".new";
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 	if (fd < 0) {
 		static int warned = 0;
 		if (!warned) { warned = 1; LOG_info("blank: cannot write %s (keeper running?)\n", AVMUTE_STATE); }
@@ -170,6 +172,7 @@ void PLAT_blank(int blank) {
 	ssize_t n = write(fd, &c, 1);
 	(void)n;
 	close(fd);
+	rename(tmp, AVMUTE_STATE);
 }
 
 void PLAT_clearVideo(SDL_Surface* screen) {
