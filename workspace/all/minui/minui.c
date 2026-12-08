@@ -10,8 +10,62 @@
 #include "defines.h"
 #include "api.h"
 #include "utils.h"
+#include "settings.h"
 
 ///////////////////////////////////////
+
+#define SETTINGS_HUB_ROWS  2
+#define SETTINGS_PAGE_ROWS 3
+
+static const char* settings_hub_names[] = {
+	"Idle & Sleep Settings",
+	"About",
+};
+static const char* settings_page_names[] = {
+	SETTING_DIM_NAME,
+	SETTING_SLEEP_NAME,
+	SETTING_IN_GAME_NAME,
+};
+static const char* settings_page_descs[] = {
+	SETTING_DIM_DESC,
+	SETTING_SLEEP_DESC,
+	SETTING_IN_GAME_DESC,
+};
+
+static int settings_indexFor(int setting, int* seconds, int count) {
+	int value = Settings_get(setting);
+	for (int i=0; i<count; i++) {
+		if (seconds[i] == value) return i;
+	}
+	return 0;
+}
+static const char* settings_page_value(int row) {
+	if (row==0) {
+		int i = settings_indexFor(SETTING_DIM_AFTER, Settings_dim_seconds, SETTINGS_DIM_VALUES);
+		return Settings_dim_labels[i];
+	}
+	if (row==1) {
+		int i = settings_indexFor(SETTING_SLEEP_AFTER, Settings_sleep_seconds, SETTINGS_SLEEP_VALUES);
+		return Settings_sleep_labels[i];
+	}
+	return Settings_ingame_labels[Settings_get(SETTING_IN_GAME_SLEEP) ? 1 : 0];
+}
+static void settings_page_cycle(int row, int dir) {
+	if (row==0) {
+		int i = settings_indexFor(SETTING_DIM_AFTER, Settings_dim_seconds, SETTINGS_DIM_VALUES);
+		i = (i + dir + SETTINGS_DIM_VALUES) % SETTINGS_DIM_VALUES;
+		Settings_set(SETTING_DIM_AFTER, Settings_dim_seconds[i]);
+	}
+	else if (row==1) {
+		int i = settings_indexFor(SETTING_SLEEP_AFTER, Settings_sleep_seconds, SETTINGS_SLEEP_VALUES);
+		i = (i + dir + SETTINGS_SLEEP_VALUES) % SETTINGS_SLEEP_VALUES;
+		Settings_set(SETTING_SLEEP_AFTER, Settings_sleep_seconds[i]);
+	}
+	else {
+		Settings_set(SETTING_IN_GAME_SLEEP, Settings_get(SETTING_IN_GAME_SLEEP) ? 0 : 1);
+	}
+	Settings_write();
+}
 
 typedef struct Array {
 	int count;
@@ -1310,6 +1364,7 @@ int main (int argc, char *argv[]) {
 
 	LOG_info("MinUI\n");
 	InitSettings();
+	Settings_init();
 	
 	SDL_Surface* screen = GFX_init(MODE_MAIN);
 	// LOG_info("- graphics init: %lu\n", SDL_GetTicks() - main_begin);
@@ -1351,12 +1406,16 @@ int main (int argc, char *argv[]) {
 	PAD_reset();
 	int dirty = 1;
 	int show_version = 0;
+	int settings_view = 0; // 0 list, 1 hub, 2 idle page, 3 details
+	int settings_sel = 0;
+	int page_desc_truncated = 0;
+	char* detail_text = NULL;
 	int show_setting = 0; // 1=brightness,2=volume
 	int was_online = PLAT_isOnline();
 	
 	// Dim, then blank the sink; idle.cfg sets the intervals, 0 disables a step.
-	int dim_after = getCfgInt(IDLE_PATH, "dim_after", IDLE_DIM_DEFAULT);
-	int sleep_after = getCfgInt(IDLE_PATH, "sleep_after", IDLE_SLEEP_DEFAULT);
+	int dim_after = Settings_get(SETTING_DIM_AFTER);
+	int sleep_after = Settings_get(SETTING_SLEEP_AFTER);
 	unsigned long last_input = SDL_GetTicks();
 	int idle_state = 0; // 0 awake, 1 dimmed, 2 blanked
 
@@ -1393,6 +1452,12 @@ int main (int argc, char *argv[]) {
 			else if (idle_state < 2 && sleep_after > 0 && idle >= (unsigned long)sleep_after * 1000) {
 				GFX_blankSink(screen);
 				idle_state = 2;
+				// Wake lands on the list, not on whatever settings screen was open.
+				settings_view = 0;
+				settings_sel = 0;
+				show_version = 0;
+				free(detail_text);
+				detail_text = NULL;
 				LOG_info("idle: blank\n");
 			}
 		}
@@ -1407,20 +1472,79 @@ int main (int argc, char *argv[]) {
 		was_online = is_online;
 		
 		if (show_version) {
+			// About: back to the hub. MENU sleeps only on the hub.
+			if (PAD_justPressed(BTN_B)) {
+				show_version = 0;
+				settings_view = 1;
+				settings_sel = 1;
+				dirty = 1;
+			}
+		}
+		else if (settings_view==1) {
 			if (PAD_tappedMenu(now)) {
 				// MENU here does what the hint says: the same standby as the timer.
 				GFX_blankSink(screen);
 				idle_state = 2;
+				// Wake lands on the list, not on the hub that asked for it.
+				settings_view = 0;
+				settings_sel = 0;
 				LOG_info("idle: blank\n");
 			}
+			else if (PAD_justRepeated(BTN_UP) || PAD_justRepeated(BTN_DOWN)) {
+				settings_sel = (settings_sel + 1) % SETTINGS_HUB_ROWS;
+				dirty = 1;
+			}
+			else if (PAD_justPressed(BTN_A)) {
+				if (settings_sel==0) settings_view = 2;
+				else { show_version = 1; settings_view = 0; }
+				settings_sel = 0;
+				dirty = 1;
+			}
 			else if (PAD_justPressed(BTN_B)) {
-				show_version = 0;
+				settings_view = 0;
+				dirty = 1;
+			}
+		}
+		else if (settings_view==2) {
+			if (PAD_justRepeated(BTN_UP)) {
+				settings_sel = (settings_sel + SETTINGS_PAGE_ROWS - 1) % SETTINGS_PAGE_ROWS;
+				dirty = 1;
+			}
+			else if (PAD_justRepeated(BTN_DOWN)) {
+				settings_sel = (settings_sel + 1) % SETTINGS_PAGE_ROWS;
+				dirty = 1;
+			}
+			else if (PAD_justRepeated(BTN_LEFT) || PAD_justRepeated(BTN_RIGHT)) {
+				settings_page_cycle(settings_sel, PAD_justRepeated(BTN_RIGHT) ? 1 : -1);
+				dim_after = Settings_get(SETTING_DIM_AFTER);
+				sleep_after = Settings_get(SETTING_SLEEP_AFTER);
+				dirty = 1;
+			}
+			else if (PAD_justPressed(BTN_A) && page_desc_truncated) {
+				free(detail_text);
+				detail_text = GFX_wrapDescription(font.medium, settings_page_descs[settings_sel],
+				                                  screen->w - SCALE1(PADDING*2), 12, NULL);
+				settings_view = 3;
+				dirty = 1;
+			}
+			else if (PAD_justPressed(BTN_B)) {
+				settings_view = 1;
+				settings_sel = 0;
+				dirty = 1;
+			}
+		}
+		else if (settings_view==3) {
+			if (PAD_justPressed(BTN_B) || PAD_justPressed(BTN_A)) {
+				free(detail_text);
+				detail_text = NULL;
+				settings_view = 2;
 				dirty = 1;
 			}
 		}
 		else {
 			if (PAD_tappedMenu(now)) {
-				show_version = 1;
+				settings_view = 1;
+				settings_sel = 0;
 				dirty = 1;
 			}
 			else if (total>0) {
@@ -1552,7 +1676,7 @@ int main (int argc, char *argv[]) {
 			// simple thumbnail support a thumbnail for a file or folder named NAME.EXT needs a corresponding /.res/NAME.EXT.png 
 			// that is no bigger than platform FIXED_HEIGHT x FIXED_HEIGHT
 			int had_thumb = 0;
-			if (!show_version && total>0) {
+			if (!show_version && settings_view==0 && total>0) {
 				Entry* entry = top->entries->items[top->selected];
 				char res_path[MAX_PATH];
 				
@@ -1640,10 +1764,49 @@ int main (int argc, char *argv[]) {
 				}
 				SDL_BlitSurface(version, NULL, screen, &(SDL_Rect){(screen->w-version->w)/2,(screen->h-version->h)/2});
 				
-				// buttons (duped and trimmed from below)
-				GFX_blitButtonGroup((char*[]){ "MENU","SLEEP",  NULL }, 0, screen, 0);
-				
 				GFX_blitButtonGroup((char*[]){ "B","BACK",  NULL }, 0, screen, 1);
+			}
+			else if (settings_view==1) {
+				int x = SCALE1(PADDING);
+				int w = screen->w - SCALE1(PADDING*2);
+				int y = SCALE1(PADDING + PILL_SIZE);
+				for (int i=0; i<SETTINGS_HUB_ROWS; i++) {
+					GFX_blitMenuRow(screen, x, y + i*SCALE1(BUTTON_SIZE), SCALE1(BUTTON_SIZE),
+					                settings_hub_names[i], settings_sel==i);
+				}
+				GFX_blitButtonGroup((char*[]){ "MENU","SLEEP", NULL }, 0, screen, 0);
+				GFX_blitButtonGroup((char*[]){ "B","BACK", "A","OPEN", NULL }, 1, screen, 1);
+			}
+			else if (settings_view==2) {
+				int x = SCALE1(PADDING);
+				int w = screen->w - SCALE1(PADDING*2);
+				int y = SCALE1(PADDING + PILL_SIZE);
+				for (int i=0; i<SETTINGS_PAGE_ROWS; i++) {
+					GFX_blitOptionRow(screen, x, y + i*SCALE1(BUTTON_SIZE), w, SCALE1(BUTTON_SIZE),
+					                  settings_page_names[i], settings_page_value(i), settings_sel==i);
+				}
+				int truncated = 0;
+				char* desc = GFX_wrapDescription(font.tiny, settings_page_descs[settings_sel], w, 2, &truncated);
+				page_desc_truncated = truncated;
+				int dw = 0, dh = 0;
+				if (desc) GFX_sizeText(font.tiny, desc, SCALE1(12), &dw, &dh);
+				int hint_top = screen->h - SCALE1(PADDING + PILL_SIZE);
+				int dy = hint_top - dh - SCALE1(BUTTON_MARGIN*2);
+				if (dy < SCALE1(PADDING)) dy = SCALE1(PADDING);
+				if (desc) GFX_blitText(font.tiny, desc, SCALE1(12), COLOR_WHITE, screen, &(SDL_Rect){
+					x, dy, dw, dh
+				}, 1);
+				free(desc);
+				GFX_blitButtonGroup((char*[]){ "L/R","CHANGE", NULL }, 0, screen, 0);
+				if (page_desc_truncated) {
+					GFX_blitButtonGroup((char*[]){ "B","BACK", "A","DETAILS", NULL }, 1, screen, 1);
+				}
+				else GFX_blitButtonGroup((char*[]){ "B","BACK", NULL }, 0, screen, 1);
+			}
+			else if (settings_view==3) {
+				GFX_blitMessage(font.medium, detail_text ? detail_text : "", screen,
+				                &(SDL_Rect){0, SCALE1(PADDING), screen->w, screen->h - SCALE1(PILL_SIZE+PADDING)});
+				GFX_blitButtonGroup((char*[]){ "B","BACK", NULL }, 0, screen, 1);
 			}
 			else {
 				// list
@@ -1709,13 +1872,13 @@ int main (int argc, char *argv[]) {
 				}
 			
 				// buttons
-				if (can_resume) GFX_blitButtonGroup((char*[]){ "X","RESUME",  NULL }, 0, screen, 0);
-				else GFX_blitButtonGroup((char*[]){ 
-					"MENU",
-					"INFO",  
-					NULL }, 0, screen, 0);
+				if (can_resume) {
+					GFX_blitButtonGroup((char*[]){ "MENU","SETTINGS", "X","RESUME", NULL }, 0, screen, 0);
+				}
+				else GFX_blitButtonGroup((char*[]){ "MENU","SETTINGS", NULL }, 0, screen, 0);
 			
 				if (total==0) {
+					GFX_blitButtonGroup((char*[]){ "MENU","SETTINGS", NULL }, 0, screen, 0);
 					if (stack->count>1) {
 						GFX_blitButtonGroup((char*[]){ "B","BACK",  NULL }, 0, screen, 1);
 					}

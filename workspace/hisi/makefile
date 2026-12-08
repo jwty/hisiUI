@@ -40,6 +40,7 @@ COMMON_FLAGS := $(ARCH_FLAGS) -O2 $(DEBUGFLAGS) -std=gnu99 -fomit-frame-pointer 
 # msettings is compiled in, not shipped as libmsettings.so: one less file to
 # deploy and one less way to run a stale library.
 SOURCES := $(COMMON)/scaler.c $(COMMON)/utils.c $(COMMON)/api.c \
+	$(COMMON)/settings.c \
 	$(PLATFORM)/platform.c $(SETTINGS)/msettings.c
 
 LIBS := $(DEPS)/lib/libSDL_ttf.a $(DEPS)/lib/libSDL_image.a \

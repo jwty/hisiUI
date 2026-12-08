@@ -20,8 +20,7 @@
 #define PAKS_PATH SYSTEM_PATH "/paks"
 #define RECENT_PATH SHARED_USERDATA_PATH "/.minui/recent.txt"
 #define IDLE_PATH SHARED_USERDATA_PATH "/.minui/idle.cfg"
-#define IDLE_DIM_DEFAULT 120   // seconds
-#define IDLE_SLEEP_DEFAULT 600 // seconds
+#define SETTINGS_PATH SHARED_USERDATA_PATH "/.minui/settings.cfg"
 #define SIMPLE_MODE_PATH SHARED_USERDATA_PATH "/enable-simple-mode"
 // Runtime state shared by the session and the frontends. tmpfs, so a reboot
 // clears it; the session recreates the directory at start.
@@ -60,6 +59,7 @@
 #define BUTTON_SIZE 20
 #define BUTTON_MARGIN 5 // ((PILL_SIZE - BUTTON_SIZE) / 2)
 #define BUTTON_PADDING 12
+#define OPTION_PADDING 8
 #define SETTINGS_SIZE 4
 #define SETTINGS_WIDTH 80
 

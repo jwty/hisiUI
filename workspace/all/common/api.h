@@ -172,6 +172,9 @@ void GFX_setVsync(int vsync);
 
 int GFX_truncateText(TTF_Font* font, const char* in_name, char* out_name, int max_width, int padding); // returns final width
 int GFX_wrapText(TTF_Font* font, char* str, int max_width, int max_lines);
+// A newline starts a paragraph: the first break is kept, the rest joined.
+// Sets *truncated when the text was cut. Returns a malloc'd string to free.
+char* GFX_wrapDescription(TTF_Font* font, const char* desc, int max_width, int max_lines, int* truncated);
 
 #define GFX_getScaler PLAT_getScaler		// scaler_t:(GFX_Renderer* renderer)
 #define GFX_blitRenderer PLAT_blitRenderer	// void:(GFX_Renderer* renderer)
@@ -192,6 +195,12 @@ int GFX_blitButtonGroup(char** hints, int primary, SDL_Surface* dst, int align_r
 
 int GFX_textOffsetY(TTF_Font* font, int row_height);
 void GFX_sizeText(TTF_Font* font, char* str, int leading, int* w, int* h);
+// An option row: selection frame, name, optional right-aligned value.
+void GFX_blitOptionRow(SDL_Surface* dst, int x, int y, int w, int h,
+                       const char* name, const char* value, int selected);
+// A value-less row: name pill only, no selection frame.
+void GFX_blitMenuRow(SDL_Surface* dst, int x, int y, int h,
+                     const char* name, int selected);
 void GFX_blitText(TTF_Font* font, char* str, int leading, SDL_Color color, SDL_Surface* dst, SDL_Rect* dst_rect, int left);
 
 ///////////////////////////////

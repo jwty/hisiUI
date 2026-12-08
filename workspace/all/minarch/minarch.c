@@ -17,6 +17,7 @@
 #include "defines.h"
 #include "api.h"
 #include "utils.h"
+#include "settings.h"
 #include "scaler.h"
 
 ///////////////////////////////////////
@@ -50,8 +51,8 @@ static int prevent_tearing = 1; // lenient
 static int show_debug = 0;
 
 // Idle handling, fed by the option table and read by both loops.
-static int idle_dim_after = IDLE_DIM_DEFAULT;
-static int idle_sleep_after = IDLE_SLEEP_DEFAULT;
+static int idle_dim_after = SETTING_DIM_AFTER_DEFAULT;
+static int idle_sleep_after = SETTING_SLEEP_AFTER_DEFAULT;
 static int idle_in_game_sleep = 0;
 static unsigned long idle_last_input = 0;
 static volatile int idle_input = 0;
@@ -647,22 +648,6 @@ static char* tearing_labels[] = {
 };
 // Idle intervals: the labels and the seconds they mean. The ranges are
 // arbitrary, a sane spread for the timers rather than a UI constraint.
-static char* dim_after_labels[] = {
-	"Off",
-	"1 min",
-	"2 min",
-	"5 min",
-	NULL
-};
-static int dim_after_seconds[] = { 0, 60, 120, 300 };
-static char* sleep_after_labels[] = {
-	"Off",
-	"10 min",
-	"30 min",
-	"60 min",
-	NULL
-};
-static int sleep_after_seconds[] = { 0, 600, 1800, 3600 };
 static char* max_ff_labels[] = {
 	"None",
 	"2x",
@@ -865,7 +850,7 @@ static struct Config {
 				.desc	= NULL, // will call getScreenScalingDesc()
 				.default_value = 1,
 				.value = 1,
-				.count = 3, // will call getScreenScalingCount()
+				.count = SETTINGS_INGAME_VALUES + 1, // will call getScreenScalingCount()
 				.values = scaling_labels,
 				.labels = scaling_labels,
 			},
@@ -921,33 +906,33 @@ static struct Config {
 			},
 			[FE_OPT_DIM] = {
 				.key	= "idle_dim_after",
-				.name	= "Dim After",
-				.desc	= "Dim the screen after a period of inactivity.",
-				.default_value = 2, // 2 min
-				.value = 2,
-				.count = ARRAY_LEN(dim_after_seconds),
-				.values = dim_after_labels,
-				.labels = dim_after_labels,
+				.name	= SETTING_DIM_NAME,
+				.desc	= SETTING_DIM_DESC,
+				.default_value = 0,
+				.value = 0,
+				.count = SETTINGS_DIM_VALUES + 1,
+				.values = Settings_dim_override_labels,
+				.labels = Settings_dim_override_labels,
 			},
 			[FE_OPT_SLEEP] = {
 				.key	= "idle_sleep_after",
-				.name	= "Sleep Timer",
-				.desc	= "Press any key to wake up.",
-				.default_value = 1, // 10 min
-				.value = 1,
-				.count = ARRAY_LEN(sleep_after_seconds),
-				.values = sleep_after_labels,
-				.labels = sleep_after_labels,
+				.name	= SETTING_SLEEP_NAME,
+				.desc	= SETTING_SLEEP_DESC,
+				.default_value = 0,
+				.value = 0,
+				.count = SETTINGS_SLEEP_VALUES + 1,
+				.values = Settings_sleep_override_labels,
+				.labels = Settings_sleep_override_labels,
 			},
 			[FE_OPT_INGAME] = {
 				.key	= "idle_in_game_sleep",
-				.name	= "In-Game Sleep & Quit",
-				.desc	= "When the menu is open, Sleep Timer saves core state and exits, restarting itself on wake up.\nThis option applies the same behaviour when the menu is closed.",
+				.name	= SETTING_IN_GAME_NAME,
+				.desc	= SETTING_IN_GAME_DESC,
 				.default_value = 0,
 				.value = 0,
-				.count = 2,
-				.values = onoff_labels,
-				.labels = onoff_labels,
+				.count = 3,
+				.values = Settings_ingame_override_labels,
+				.labels = Settings_ingame_override_labels,
 			},
 			[FE_OPT_COUNT] = {NULL}
 		}
@@ -3244,6 +3229,14 @@ static int Menu_message(char* message, char** pairs) {
 	return MENU_CALLBACK_NOP; // TODO: this should probably be an arg
 }
 
+static void Menu_details(const char* desc) {
+	if (!desc) return;
+	char* text = GFX_wrapDescription(font.medium, desc,
+	                                 screen->w - SCALE1(PADDING*2), 12, NULL);
+	Menu_message(text ? text : (char*)desc, (char*[]){ "B","BACK", NULL });
+	free(text);
+}
+
 static int Menu_options(MenuList* list);
 
 static int MenuList_freeItems(MenuList* list, int i) {
@@ -3252,37 +3245,33 @@ static int MenuList_freeItems(MenuList* list, int i) {
 	return MENU_CALLBACK_NOP;
 }
 
-static int Idle_indexFor(const int* values, int n, int v) {
-	for (int i = 0; i < n; i++) if (values[i] == v) return i;
-	return 0;
-}
-
-// Idle intervals live in their own file: the launcher reads it without a core
-// or a config, and these two options are its only writer.
-static void Idle_write(void) {
-	int dn = ARRAY_LEN(dim_after_seconds);
-	int sn = ARRAY_LEN(sleep_after_seconds);
+// 0 follows the launcher's setting; other values are per-core overrides.
+static int Idle_isSentinel(int value) { return value <= 0; }
+static void Idle_apply(void) {
 	int d = config.frontend.options[FE_OPT_DIM].value;
 	int s = config.frontend.options[FE_OPT_SLEEP].value;
-	int g = config.frontend.options[FE_OPT_INGAME].value ? 1 : 0;
-	if (d < 0 || d >= dn) d = Idle_indexFor(dim_after_seconds, dn, IDLE_DIM_DEFAULT);
-	if (s < 0 || s >= sn) s = Idle_indexFor(sleep_after_seconds, sn, IDLE_SLEEP_DEFAULT);
-	idle_dim_after = dim_after_seconds[d];
-	idle_sleep_after = sleep_after_seconds[s];
-	idle_in_game_sleep = g;
-	FILE* f = fopen(IDLE_PATH, "w");
-	if (!f) return;
-	fprintf(f, "dim_after=%d\nsleep_after=%d\nin_game_sleep=%d\n",
-	        idle_dim_after, idle_sleep_after, idle_in_game_sleep);
-	fclose(f);
+	int g = config.frontend.options[FE_OPT_INGAME].value;
+	if (Idle_isSentinel(d) || d > Settings_dim_seconds_count) {
+		idle_dim_after = Settings_get(SETTING_DIM_AFTER);
+	}
+	else idle_dim_after = Settings_dim_seconds[d-1];
+	if (Idle_isSentinel(s) || s > Settings_sleep_seconds_count) {
+		idle_sleep_after = Settings_get(SETTING_SLEEP_AFTER);
+	}
+	else idle_sleep_after = Settings_sleep_seconds[s-1];
+	if (Idle_isSentinel(g) || g > 2) {
+		idle_in_game_sleep = Settings_get(SETTING_IN_GAME_SLEEP) ? 1 : 0;
+	}
+	else idle_in_game_sleep = (g == 2);
 }
-static void Idle_syncOptions(void) {
-	idle_dim_after = getCfgInt(IDLE_PATH, "dim_after", IDLE_DIM_DEFAULT);
-	idle_sleep_after = getCfgInt(IDLE_PATH, "sleep_after", IDLE_SLEEP_DEFAULT);
-	idle_in_game_sleep = getCfgInt(IDLE_PATH, "in_game_sleep", 0) ? 1 : 0;
-	config.frontend.options[FE_OPT_DIM].value = Idle_indexFor(dim_after_seconds, ARRAY_LEN(dim_after_seconds), idle_dim_after);
-	config.frontend.options[FE_OPT_SLEEP].value = Idle_indexFor(sleep_after_seconds, ARRAY_LEN(sleep_after_seconds), idle_sleep_after);
-	config.frontend.options[FE_OPT_INGAME].value = idle_in_game_sleep;
+// The value cell shows the launcher's value when following it; the stored
+// label stays "Launcher".
+static const char* Idle_labelFor(int setting, char** labels, int* seconds, int n) {
+	int value = Settings_get(setting);
+	for (int i=0; i<n; i++) {
+		if (seconds[i] == value) return labels[i+1];
+	}
+	return labels[1];
 }
 
 static int OptionFrontend_optionChanged(MenuList* list, int i) {
@@ -3290,7 +3279,7 @@ static int OptionFrontend_optionChanged(MenuList* list, int i) {
 	Config_syncFrontend(item->key, item->value);
 	if (exactMatch(item->key, config.frontend.options[FE_OPT_DIM].key) ||
 	    exactMatch(item->key, config.frontend.options[FE_OPT_SLEEP].key) ||
-	    exactMatch(item->key, config.frontend.options[FE_OPT_INGAME].key)) Idle_write();
+	    exactMatch(item->key, config.frontend.options[FE_OPT_INGAME].key)) Idle_apply();
 	return MENU_CALLBACK_NOP;
 }
 static MenuList OptionFrontend_menu = {
@@ -3624,7 +3613,7 @@ static int OptionSaveChanges_onConfirm(MenuList* list, int i) {
 		}
 		default: {
 			Config_restore();
-			Idle_write();
+			Idle_apply();
 			if (config.loaded) message = "Restored console defaults.";
 			else message = "Restored defaults.";
 			break;
@@ -3680,7 +3669,6 @@ static void OptionSaveChanges_updateDesc(void) {
 	options_menu.items[4].desc = getSaveDesc();
 }
 
-#define OPTION_PADDING 8
 
 // Vertical capsule: the caps are drawn from spans so the radius follows the
 // width instead of a fixed asset corner.
@@ -3705,10 +3693,11 @@ static int Menu_options(MenuList* list) {
 	int show_options = 1;
 	int show_settings = 0;
 	int await_input = 0;
+	int desc_truncated = 0;
 	
 	// dependent on option list offset top and bottom, eg. the gray triangles
-	// One row is reserved for the description that sits between the list and
-	// the hints (the top band stays free for a status pill).
+	// One row is reserved for the description that sits just above the hints
+	// (the top band stays free for a status pill).
 	int max_visible_options = (screen->h - ((SCALE1(PADDING + PILL_SIZE) * 2) + SCALE1(BUTTON_SIZE * 2))) / SCALE1(BUTTON_SIZE);
 	
 	int count;
@@ -3820,7 +3809,13 @@ static int Menu_options(MenuList* list) {
 			// eg. set a flag to call on_confirm at the beginning of the next frame?
 			else if (list->on_confirm) {
 				if (item->values==button_labels) await_input = 1; // button binding
+				else if (list->on_confirm == OptionEmulator_optionDetail && !desc_truncated) {
+					// the description already fits; nothing to show
+				}
 				else result = list->on_confirm(list, selected); // list-specific action, eg. show item detail view or input binding
+			}
+			else if (desc_truncated && (item->desc || list->desc)) {
+				Menu_details(item->desc ? item->desc : list->desc);
 			}
 			if (result==MENU_CALLBACK_EXIT) show_options = 0;
 			else {
@@ -3884,31 +3879,9 @@ static int Menu_options(MenuList* list) {
 				int selected_row = selected - start;
 				for (int i=start,j=0; i<end; i++,j++) {
 					MenuItem* item = &items[i];
-					SDL_Color text_color = COLOR_WHITE;
-
-					// int ox = (screen->w - w) / 2; // if we're centering these (but I don't think we should after seeing it)
-					if (j==selected_row) {
-						// move out of conditional if centering
-						int w = 0;
-						TTF_SizeUTF8(font.small, item->name, &w, NULL);
-						w += SCALE1(OPTION_PADDING*2);
-						
-						GFX_blitPill(ASSET_BUTTON, screen, &(SDL_Rect){
-							ox,
-							oy+SCALE1(j*BUTTON_SIZE),
-							w,
-							SCALE1(BUTTON_SIZE)
-						});
-						text_color = COLOR_BLACK;
-						
-						if (item->desc) desc = item->desc;
-					}
-					text = TTF_RenderUTF8_Blended(font.small, item->name, text_color);
-					SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-						ox+SCALE1(OPTION_PADDING),
-						oy+SCALE1(j*BUTTON_SIZE)+GFX_textOffsetY(font.small, SCALE1(BUTTON_SIZE))
-					});
-					SDL_FreeSurface(text);
+					GFX_blitMenuRow(screen, ox, oy+SCALE1(j*BUTTON_SIZE), SCALE1(BUTTON_SIZE),
+					                item->name, j==selected_row);
+					if (j==selected_row && item->desc) desc = item->desc;
 				}
 			}
 			else if (type==MENU_FIXED) {
@@ -3967,49 +3940,33 @@ static int Menu_options(MenuList* list) {
 				int selected_row = selected - start;
 				for (int i=start,j=0; i<end; i++,j++) {
 					MenuItem* item = &items[i];
-					SDL_Color text_color = COLOR_WHITE;
-
-					if (j==selected_row) {
-						// gray pill
-						GFX_blitPill(ASSET_OPTION, screen, &(SDL_Rect){
-							ox,
-							oy+SCALE1(j*BUTTON_SIZE),
-							mw,
-							SCALE1(BUTTON_SIZE)
-						});
-						
-						// white pill
-						int w = 0;
-						TTF_SizeUTF8(font.small, item->name, &w, NULL);
-						w += SCALE1(OPTION_PADDING*2);
-						GFX_blitPill(ASSET_BUTTON, screen, &(SDL_Rect){
-							ox,
-							oy+SCALE1(j*BUTTON_SIZE),
-							w,
-							SCALE1(BUTTON_SIZE)
-						});
-						text_color = COLOR_BLACK;
-						
-						if (item->desc) desc = item->desc;
+					const char* value_label = NULL;
+					char value_buf[64];
+					if (!(await_input && j==selected_row) && item->value>=0) {
+						value_label = item->values[item->value];
+						if (item->key && item->value==0) {
+							if (exactMatch(item->key, "idle_dim_after")) {
+								snprintf(value_buf, sizeof(value_buf), "Launcher (%s)",
+								         Idle_labelFor(SETTING_DIM_AFTER, Settings_dim_override_labels,
+								                       Settings_dim_seconds, Settings_dim_seconds_count));
+								value_label = value_buf;
+							}
+							else if (exactMatch(item->key, "idle_sleep_after")) {
+								snprintf(value_buf, sizeof(value_buf), "Launcher (%s)",
+								         Idle_labelFor(SETTING_SLEEP_AFTER, Settings_sleep_override_labels,
+								                       Settings_sleep_seconds, Settings_sleep_seconds_count));
+								value_label = value_buf;
+							}
+							else if (exactMatch(item->key, "idle_in_game_sleep")) {
+								snprintf(value_buf, sizeof(value_buf), "Launcher (%s)",
+								         Settings_ingame_override_labels[Settings_get(SETTING_IN_GAME_SLEEP) ? 2 : 1]);
+								value_label = value_buf;
+							}
+						}
 					}
-					text = TTF_RenderUTF8_Blended(font.small, item->name, text_color);
-					SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-						ox+SCALE1(OPTION_PADDING),
-						oy+SCALE1(j*BUTTON_SIZE)+GFX_textOffsetY(font.small, SCALE1(BUTTON_SIZE))
-					});
-					SDL_FreeSurface(text);
-					
-					if (await_input && j==selected_row) {
-						// buh
-					}
-					else if (item->value>=0) {
-						text = TTF_RenderUTF8_Blended(font.tiny, item->values[item->value], COLOR_WHITE); // always white
-						SDL_BlitSurface(text, NULL, screen, &(SDL_Rect){
-							ox + mw - text->w - SCALE1(OPTION_PADDING),
-							oy+SCALE1(j*BUTTON_SIZE)+GFX_textOffsetY(font.tiny, SCALE1(BUTTON_SIZE))
-						});
-						SDL_FreeSurface(text);
-					}
+					GFX_blitOptionRow(screen, ox, oy+SCALE1(j*BUTTON_SIZE), mw, SCALE1(BUTTON_SIZE),
+					                  item->name, value_label, j==selected_row);
+					if (j==selected_row && item->desc) desc = item->desc;
 				}
 			}
 			
@@ -4028,53 +3985,25 @@ static int Menu_options(MenuList* list) {
 			}
 			
 			if (!desc && list->desc) desc = list->desc;
+			desc_truncated = 0;
 			
 			if (desc) {
-				// Descriptions are authored as one line; a newline is a
-				// deliberate paragraph break. Keep the first, join the rest.
 				char* text = NULL;
 				if (type==MENU_FIXED || type==MENU_VAR) {
-					text = calloc(1, strlen(desc) + 1);
-					if (text) {
-						strcpy(text, desc);
-						int width = mw - SCALE1(OPTION_PADDING*2);
-						char* brk = strchr(text, '\n');
-						if (!brk) {
-							GFX_wrapText(font.tiny, text, width, 2);
-						}
-						else {
-							*brk = '\0';
-							char* rest = brk + 1;
-							for (char* p=rest; *p; p++) if (*p=='\n') *p=' ';
-							GFX_wrapText(font.tiny, text, width, 2);
-
-							int used = 1;
-							for (char* p=text; *p; p++) if (*p=='\n') used++;
-							if (used < 2) {
-								GFX_wrapText(font.tiny, rest, width, 2 - used);
-								char* joined = calloc(1, strlen(text) + strlen(rest) + 2);
-								if (joined) {
-									sprintf(joined, "%s\n%s", text, rest);
-									free(text);
-									text = joined;
-								}
-							}
-						}
-						desc = text;
-					}
+					int truncated = 0;
+					text = GFX_wrapDescription(font.tiny, desc, mw - SCALE1(OPTION_PADDING*2), 2, &truncated);
+					desc_truncated = truncated;
+					if (text) desc = text;
 				}
 				int w,h;
 				GFX_sizeText(font.tiny, desc, SCALE1(12), &w,&h);
-				// Centre the text in the band between the list and the hints, so
-				// it is not glued to the pills when the list is full.
+				// Sit just above the hint pills; the band between a short
+				// list and the hints is not where the eye looks for it.
 				int hint_top = screen->h - SCALE1(PADDING + PILL_SIZE);
-				int list_bottom = SCALE1(PADDING + PILL_SIZE) + max_visible_options * SCALE1(BUTTON_SIZE);
-				int slack = (hint_top - list_bottom - h) / 2;
-				if (slack < SCALE1(BUTTON_MARGIN)) slack = SCALE1(BUTTON_MARGIN);
+				int y = hint_top - h - SCALE1(BUTTON_MARGIN*2);
+				if (y < SCALE1(PADDING)) y = SCALE1(PADDING);
 				GFX_blitText(font.tiny, desc, SCALE1(12), COLOR_WHITE, screen, &(SDL_Rect){
-					ox + SCALE1(OPTION_PADDING),
-					hint_top - slack - h,
-					w,h
+					ox + SCALE1(OPTION_PADDING), y, w,h
 				}, 1);
 				free(text);
 			}
@@ -4094,10 +4023,11 @@ static int Menu_options(MenuList* list) {
 				else if (list->on_confirm) {
 					if (list->on_confirm == OptionEmulator_optionDetail) {
 						Option* option = sel->key ? OptionList_getOption(&config.core, sel->key) : NULL;
-						if (option && option->full) action = "DETAILS";
+						if (option && option->full && desc_truncated) action = "DETAILS";
 					}
 					else action = "OKAY";
 				}
+				if (!action && desc_truncated) action = "DETAILS";
 				if (action) GFX_blitButtonGroup((char*[]){ "B","BACK", "A",action, NULL }, 1, screen, 1);
 				else GFX_blitButtonGroup((char*[]){ "B","BACK", NULL }, 0, screen, 1);
 			}
@@ -4905,7 +4835,8 @@ int main(int argc , char* argv[]) {
 	Core_load();
 	Input_init(NULL);
 	Config_readOptions(); // but others load and report options later (eg. nes)
-	Idle_syncOptions();
+	Settings_init();
+	Idle_apply();
 	Config_readControls(); // restore controls (after the core has reported its defaults)
 	Config_free();
 		

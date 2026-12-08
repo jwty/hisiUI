@@ -292,10 +292,11 @@ void GFX_sync(void) {
 FALLBACK_IMPLEMENTATION int PLAT_supportsOverscan(void) { return 0; }
 FALLBACK_IMPLEMENTATION void PLAT_setEffectColor(int next_color) { }
 
-int GFX_truncateText(TTF_Font* font, const char* in_name, char* out_name, int max_width, int padding) {
+static int GFX_truncateTextEx(TTF_Font* font, const char* in_name, char* out_name, int max_width, int padding, int* truncated) {
 	int text_width;
 	size_t len = strlen(in_name);
 	size_t keep = len; // bytes of in_name before the ellipsis
+	if (truncated) *truncated = 0;
 
 	strcpy(out_name, in_name);
 	TTF_SizeUTF8(font, out_name, &text_width, NULL);
@@ -319,10 +320,53 @@ int GFX_truncateText(TTF_Font* font, const char* in_name, char* out_name, int ma
 		text_width += padding;
 	}
 
+	if (truncated && keep < len) *truncated = 1;
 	return text_width;
 }
-int GFX_wrapText(TTF_Font* font, char* str, int max_width, int max_lines) {
+int GFX_truncateText(TTF_Font* font, const char* in_name, char* out_name, int max_width, int padding) {
+	return GFX_truncateTextEx(font, in_name, out_name, max_width, padding, NULL);
+}
+static int GFX_wrapTextEx(TTF_Font* font, char* str, int max_width, int max_lines, int* truncated);
+
+char* GFX_wrapDescription(TTF_Font* font, const char* desc, int max_width, int max_lines, int* truncated) {
+	if (!desc) return NULL;
+	if (truncated) *truncated = 0;
+	char* text = calloc(1, strlen(desc) + 1);
+	if (!text) return NULL;
+	strcpy(text, desc);
+	char* brk = strchr(text, '\n');
+	if (!brk) {
+		GFX_wrapTextEx(font, text, max_width, max_lines, truncated);
+		return text;
+	}
+	*brk = '\0';
+	char* rest = brk + 1;
+	for (char* p=rest; *p; p++) if (*p=='\n') *p=' ';
+	int cut = 0;
+	GFX_wrapTextEx(font, text, max_width, max_lines, &cut);
+	int used = 1;
+	for (char* p=text; *p; p++) if (*p=='\n') used++;
+	if (used < max_lines) {
+		int cut2 = 0;
+		GFX_wrapTextEx(font, rest, max_width, max_lines - used, &cut2);
+		if (cut2) cut = 1;
+		char* joined = calloc(1, strlen(text) + strlen(rest) + 2);
+		if (joined) {
+			sprintf(joined, "%s\n%s", text, rest);
+			free(text);
+			text = joined;
+		}
+	}
+	else if (*rest) {
+		cut = 1; // the rest was not appended
+	}
+	if (truncated && cut) *truncated = 1;
+	return text;
+}
+
+static int GFX_wrapTextEx(TTF_Font* font, char* str, int max_width, int max_lines, int* truncated) {
 	if (!str) return 0;
+	if (truncated) *truncated = 0;
 	
 	int line_width;
 	int max_line_width = 0;
@@ -334,7 +378,7 @@ int GFX_wrapText(TTF_Font* font, char* str, int max_width, int max_lines) {
 	
 	TTF_SizeUTF8(font, line, &line_width, NULL);
 	if (line_width<=max_width) {
-		line_width = GFX_truncateText(font,line,buffer,max_width,0);
+		line_width = GFX_truncateTextEx(font,line,buffer,max_width,0,truncated);
 		strcpy(line,buffer);
 		free(buffer);
 		return line_width;
@@ -384,12 +428,17 @@ int GFX_wrapText(TTF_Font* font, char* str, int max_width, int max_lines) {
 		i += 1;
 	}
 	
-	line_width = GFX_truncateText(font,line,buffer,max_width,0);
+	int cut = 0;
+	line_width = GFX_truncateTextEx(font,line,buffer,max_width,0,&cut);
+	if (truncated && cut) *truncated = 1;
 	strcpy(line,buffer);
 	
 	if (line_width>max_line_width) max_line_width = line_width;
 	free(buffer);
 	return max_line_width;
+}
+int GFX_wrapText(TTF_Font* font, char* str, int max_width, int max_lines) {
+	return GFX_wrapTextEx(font, str, max_width, max_lines, NULL);
 }
 
 ///////////////////////////////
@@ -861,6 +910,52 @@ void GFX_sizeText(TTF_Font* font, char* str, int leading, int* w, int* h) {
 	}
 	free(line);
 	*w = mw;
+}
+void GFX_blitMenuRow(SDL_Surface* dst, int x, int y, int h,
+                     const char* name, int selected) {
+	int pw = 0;
+	TTF_SizeUTF8(font.small, (char*)name, &pw, NULL);
+	pw += SCALE1(OPTION_PADDING*2);
+	if (selected) {
+		GFX_blitPill(ASSET_BUTTON, dst, &(SDL_Rect){x, y, pw, h});
+	}
+	SDL_Surface* text = TTF_RenderUTF8_Blended(font.small, (char*)name,
+	                                           selected ? COLOR_BLACK : COLOR_WHITE);
+	if (text) {
+		SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){
+			x + SCALE1(OPTION_PADDING), y + GFX_textOffsetY(font.small, h)
+		});
+		SDL_FreeSurface(text);
+	}
+}
+void GFX_blitOptionRow(SDL_Surface* dst, int x, int y, int w, int h,
+                       const char* name, const char* value, int selected) {
+	if (selected) {
+		GFX_blitPill(ASSET_OPTION, dst, &(SDL_Rect){x, y, w, h});
+		int pw = 0;
+		TTF_SizeUTF8(font.small, (char*)name, &pw, NULL);
+		pw += SCALE1(OPTION_PADDING*2);
+		GFX_blitPill(ASSET_BUTTON, dst, &(SDL_Rect){x, y, pw, h});
+	}
+	SDL_Color color = selected ? COLOR_BLACK : COLOR_WHITE;
+	SDL_Surface* text = TTF_RenderUTF8_Blended(font.small, (char*)name, color);
+	if (text) {
+		SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){
+			x + SCALE1(OPTION_PADDING),
+			y + GFX_textOffsetY(font.small, h)
+		});
+		SDL_FreeSurface(text);
+	}
+	if (value) {
+		text = TTF_RenderUTF8_Blended(font.tiny, (char*)value, COLOR_WHITE);
+		if (text) {
+			SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){
+				x + w - text->w - SCALE1(OPTION_PADDING),
+				y + GFX_textOffsetY(font.tiny, h)
+			});
+			SDL_FreeSurface(text);
+		}
+	}
 }
 void GFX_blitText(TTF_Font* font, char* str, int leading, SDL_Color color, SDL_Surface* dst, SDL_Rect* dst_rect, int left) {
 	if (dst_rect==NULL) dst_rect = &(SDL_Rect){0,0,dst->w,dst->h};
