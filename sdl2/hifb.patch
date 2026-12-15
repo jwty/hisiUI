@@ -1,0 +1,101 @@
+--- a/configure.ac
++++ b/configure.ac
+@@ -2484,6 +2484,19 @@
+     fi
+ }
+ 
++CheckHifbVideo()
++{
++    AC_ARG_ENABLE(video-hifb,
++[AS_HELP_STRING([--enable-video-hifb], [use hifb video driver [default=no]])],
++                  , enable_video_hifb=no)
++    if test x$enable_video_hifb = xyes; then
++        AC_DEFINE(SDL_VIDEO_DRIVER_HIFB, 1, [ ])
++        SOURCES="$SOURCES $srcdir/src/video/hifb/*.c"
++        have_video=yes
++        SUMMARY_video="${SUMMARY_video} hifb"
++    fi
++}
++
+ dnl Set up the QNX video driver if enabled
+ CheckQNXVideo()
+ {
+@@ -3799,6 +3812,7 @@
+         CheckDeclarationAfterStatement
+         CheckDummyVideo
+         CheckOffscreenVideo
++        CheckHifbVideo
+         CheckDiskAudio
+         CheckDummyAudio
+         CheckDLOPEN
+--- a/include/SDL_config.h.in
++++ b/include/SDL_config.h.in
+@@ -374,6 +374,7 @@
+ /* Enable various video drivers */
+ #undef SDL_VIDEO_DRIVER_HAIKU
+ #undef SDL_VIDEO_DRIVER_COCOA
++#undef SDL_VIDEO_DRIVER_HIFB
+ #undef SDL_VIDEO_DRIVER_DIRECTFB
+ #undef SDL_VIDEO_DRIVER_DIRECTFB_DYNAMIC
+ #undef SDL_VIDEO_DRIVER_DUMMY
+--- a/src/video/SDL_sysvideo.h
++++ b/src/video/SDL_sysvideo.h
+@@ -481,6 +481,7 @@
+ extern VideoBootStrap Emscripten_bootstrap;
+ extern VideoBootStrap QNX_bootstrap;
+ extern VideoBootStrap OFFSCREEN_bootstrap;
++extern VideoBootStrap HIFB_bootstrap;
+ extern VideoBootStrap NGAGE_bootstrap;
+ extern VideoBootStrap OS2DIVE_bootstrap;
+ extern VideoBootStrap OS2VMAN_bootstrap;
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -145,6 +145,9 @@
+ #ifdef SDL_VIDEO_DRIVER_OFFSCREEN
+     &OFFSCREEN_bootstrap,
+ #endif
++#ifdef SDL_VIDEO_DRIVER_HIFB
++    &HIFB_bootstrap,
++#endif
+ #ifdef SDL_VIDEO_DRIVER_DUMMY
+     &DUMMY_bootstrap,
+ #ifdef SDL_INPUT_LINUXEV
+--- a/src/core/linux/SDL_evdev.c
++++ b/src/core/linux/SDL_evdev.c
+@@ -125,7 +125,9 @@
+ #define _THIS SDL_EVDEV_PrivateData *_this
+ static _THIS = NULL;
+ 
+-static SDL_Scancode SDL_EVDEV_translate_keycode(int keycode);
++/* Non-static: the hifb driver reads /dev/input itself (no udev in that build)
++ * and shares this keycode table. */
++SDL_Scancode SDL_EVDEV_translate_keycode(int keycode);
+ static void SDL_EVDEV_sync_device(SDL_evdevlist_item *item);
+ static int SDL_EVDEV_device_removed(const char *dev_path);
+ 
+@@ -565,7 +567,7 @@
+     }
+ }
+ 
+-static SDL_Scancode SDL_EVDEV_translate_keycode(int keycode)
++SDL_Scancode SDL_EVDEV_translate_keycode(int keycode)
+ {
+     SDL_Scancode scancode = SDL_GetScancodeFromTable(SDL_SCANCODE_TABLE_LINUX, keycode);
+ 
+--- a/src/render/SDL_render.c
++++ b/src/render/SDL_render.c
+@@ -97,7 +97,14 @@
+                           SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD)
+ 
+ #ifndef SDL_RENDER_DISABLED
++#ifdef SDL_VIDEO_DRIVER_HIFB
++extern SDL_RenderDriver HIFB_RenderDriver;
++#endif
++
+ static const SDL_RenderDriver *render_drivers[] = {
++#ifdef SDL_VIDEO_DRIVER_HIFB
++    &HIFB_RenderDriver,
++#endif
+ #if SDL_VIDEO_RENDER_D3D
+     &D3D_RenderDriver,
+ #endif
