@@ -1432,6 +1432,33 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void) {
 		}
 	}
 	
+	// L3+R3 tap -> BTN_MENU: menu fallback for pads without a guide button.
+	{
+		#define COMBO_MS 400
+		static uint32_t combo_at;
+		static int combo_held;
+		const uint32_t pair = BTN_L3 | BTN_R3;
+		const uint32_t down = pad.is_pressed & pair;
+
+		if (!combo_held && down == pair
+		    && (pad.just_pressed & pair)) {
+			combo_held = 1;
+			combo_at = tick;
+		}
+		if (combo_held) {
+			if (down != pair) {
+				if (tick - combo_at <= COMBO_MS) {
+					pad.just_pressed  |= BTN_MENU;
+					pad.just_released |= BTN_MENU;
+				}
+				combo_held = 0;
+			}
+			else if (tick - combo_at > COMBO_MS) {
+				combo_held = 0;
+			}
+		}
+	}
+
 	if (lid.has_lid && PLAT_lidChanged(NULL)) pad.just_released |= BTN_SLEEP;
 }
 int PAD_anyJustPressed(void)	{ return pad.just_pressed!=BTN_NONE; }
@@ -1444,7 +1471,7 @@ int PAD_justReleased(int btn)	{ return pad.just_released & btn; }
 int PAD_justRepeated(int btn)	{ return pad.just_repeated & btn; }
 
 int PAD_tappedMenu(uint32_t now) {
-	#define MENU_DELAY 250 // tap window in ms
+	#define MENU_DELAY 300 // tap window in ms
 	static uint32_t menu_start = 0;
 	static int ignore_menu = 0; 
 	if (PAD_justPressed(BTN_MENU)) {

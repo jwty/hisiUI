@@ -1808,7 +1808,7 @@ static void Input_init(const struct retro_input_descriptor *vars) {
 	puts("---------------------------------");
 
 	const char* core_button_names[RETRO_BUTTON_COUNT] = {0};
-	int present[RETRO_BUTTON_COUNT];
+	int present[RETRO_BUTTON_COUNT] = {0};
 	int core_mapped = 0;
 	if (vars) {
 		core_mapped = 1;
