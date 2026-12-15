@@ -1,12 +1,8 @@
 // hisi/platform/platform.c -- KG-NVR2018L (Hi3536Dv100, hifb, 1280x720)
 //
 // The board's display is brought up by hisi-media / hisi-vo-init; hifb layer0
-// is /dev/fb0 at 1280x720x16 and SDL 1.2's fbcon driver drives it without a
-// mode change.  So unlike the Allwinner platforms there is no DE/ion/MMIO
-// code here and no vendor display layer: init, blit, flip.
-//
-// Seen working with: SDL 1.2.15 (fbcon, no X11), patched so fbcon does not
-// wait for a VT switch (build/patches/sdl-fbcon-no-vt-wait.patch).
+// is /dev/fb0 at 1280x720x16. SDL owns no window here: this file maps the
+// layer, keeps two pages and presents by panning on the panel's vblank.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,36 +49,29 @@ static int fb_need_clear = 2;        // back pages still to blank before display
 
 ///////////////////////////////
 
-// Input: the pad is a normal SDL joystick; common/api.c's weak PLAT_pollInput
-// maps buttons and hats through the JOY_* defines above.
 void PLAT_initInput(void) {
-	SDL_InitSubSystem(SDL_INIT_JOYSTICK);
-	SDL_JoystickEventState(SDL_ENABLE);
-	// SDL 1.2 only polls joysticks that were opened, so open every one: the pad
-	// may not be index 0 (another device can enumerate first), and this makes
-	// a second pad or an injected virtual device usable without a rebuild.
-	int n = SDL_NumJoysticks();
-	for (int i = 0; i < n; i++) {
-		SDL_JoystickOpen(i);
-	}
-	LOG_info("input: %d joystick(s)\n", n);
+	SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+	// Joystick events must stay enabled: SDL derives controller events from
+	// them, so SDL_JoystickEventState(SDL_DISABLE) silences every pad.
+
+	int mapped = SDL_GameControllerAddMappingsFromFile(
+		"/usr/share/minui/gamecontrollerdb.txt");
+	if (mapped >= 0)
+		LOG_info("input: %d controller mappings loaded\n", mapped);
+	else
+		LOG_info("input: no controller database; SDL's built-in table only\n");
+
+	LOG_info("input: SDL2 controller subsystem up (%d present)\n", SDL_NumJoysticks());
 }
 void PLAT_quitInput(void) {
-	// leave the pad open: the emulator opens it again for itself
 }
 
 ///////////////////////////////
 
 SDL_Surface* PLAT_initVideo(void) {
-	SDL_InitSubSystem(SDL_INIT_VIDEO);
-	SDL_ShowCursor(0);
-
-	// SDL's own surface holds the mode; the drawing surface is made below.
-	video = SDL_SetVideoMode(FIXED_WIDTH, FIXED_HEIGHT, FIXED_DEPTH, SDL_HWSURFACE);
-	if (!video) {
-		LOG_info("SDL_SetVideoMode(%ix%i): %s\n", FIXED_WIDTH, FIXED_HEIGHT, SDL_GetError());
-		return NULL;
-	}
+	// No SDL video: the layer is ours (mmap, two pages, pan, vblank); the
+	// drawing surface is an RGB555 view of the back page.
+	SDL_Init(0);
 
 	// Two pages inside the layer's memory, presented by panning (fb_pan_display
 	// just points the VO at the other page).  Without this the frame is built on
@@ -113,6 +102,11 @@ SDL_Surface* PLAT_initVideo(void) {
 			}
 		}
 	}
+	if (!video) {
+		LOG_info("video: framebuffer paging unavailable\n");
+		return NULL;
+	}
+
 	// Present on the panel's vblank by default; MINUI_VBLANK=0 is the escape
 	// hatch for A/B against the wall-clock deadline.
 	const char* vb = getenv("MINUI_VBLANK");
@@ -124,7 +118,6 @@ SDL_Surface* PLAT_initVideo(void) {
 	         fb_vblank ? ", vblank present" : "");
 
 	memset(video->pixels, 0, fb_paged ? fb_page_bytes : (size_t)video->pitch * video->h);
-	if (!fb_paged) SDL_Flip(video);
 
 	// Always come up undimmed and unblanked: the previous process may have
 	// died asleep.
@@ -328,9 +321,6 @@ void PLAT_flip(SDL_Surface* screen, int sync) {
 			memset(video->pixels, 0, fb_page_bytes);
 			fb_need_clear--;
 		}
-	}
-	else if (video) {
-		SDL_Flip(video);
 	}
 }
 

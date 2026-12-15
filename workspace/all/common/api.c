@@ -1155,14 +1155,12 @@ void SND_init(double sample_rate, double frame_rate) { // plat_sound_init
 	
 	SDL_InitSubSystem(SDL_INIT_AUDIO);
 	
-#if defined(USE_SDL2)
 	LOG_info("Available audio drivers:\n");
 	for (int i=0; i<SDL_GetNumAudioDrivers(); i++) {
 		LOG_info("- %s\n", SDL_GetAudioDriver(i));
 	}
 	LOG_info("Current audio driver: %s\n", SDL_GetCurrentAudioDriver());
-#endif	
-	
+
 	memset(&snd, 0, sizeof(struct SND_Context));
 	snd.frame_rate = frame_rate;
 
@@ -1287,7 +1285,61 @@ void PAD_reset(void) {
 	pad.just_released = BTN_NONE;
 	pad.just_repeated = BTN_NONE;
 }
+
+#define PAD_MAX_PADS 8
+static SDL_GameController* pad_pads[PAD_MAX_PADS];
+static int pad_npads;
+
+static SDL_JoystickID pad_instance(SDL_GameController* pad) {
+	return SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
+}
+
+static void pad_add(int device_index) {
+	SDL_GameController* pad = SDL_GameControllerOpen(device_index);
+	if (!pad) {
+		LOG_info("input: cannot open pad %d: %s\n", device_index, SDL_GetError());
+		return;
+	}
+	// The startup scan and a later add event can both open it; keep one handle.
+	SDL_JoystickID instance = pad_instance(pad);
+	for (int i = 0; i < pad_npads; i++) {
+		if (pad_instance(pad_pads[i]) == instance) {
+			SDL_GameControllerClose(pad);
+			return;
+		}
+	}
+	if (pad_npads >= PAD_MAX_PADS) {
+		SDL_GameControllerClose(pad);
+		return;
+	}
+	pad_pads[pad_npads++] = pad;
+	LOG_info("input: pad opened: %s (%d total)\n", SDL_GameControllerName(pad), pad_npads);
+	PAD_reset();
+}
+
+static void pad_remove(SDL_JoystickID instance) {
+	for (int i = 0; i < pad_npads; i++) {
+		if (pad_instance(pad_pads[i]) != instance) continue;
+		LOG_info("input: pad removed: %s (%d left)\n", SDL_GameControllerName(pad_pads[i]),
+		         pad_npads - 1);
+		SDL_GameControllerClose(pad_pads[i]);
+		for (int j = i; j < pad_npads - 1; j++) pad_pads[j] = pad_pads[j + 1];
+		pad_npads--;
+		PAD_reset();
+		return;
+	}
+}
 FALLBACK_IMPLEMENTATION void PLAT_pollInput(void) {
+	{
+		static int scanned;
+		if (!scanned) {
+			scanned = 1;
+			int n = SDL_NumJoysticks();
+			for (int i = 0; i < n; i++) pad_add(i);
+			LOG_info("input: %d pad(s) at startup\n", pad_npads);
+		}
+	}
+
 	// reset transient state
 	pad.just_pressed = BTN_NONE;
 	pad.just_released = BTN_NONE;
@@ -1335,97 +1387,32 @@ FALLBACK_IMPLEMENTATION void PLAT_pollInput(void) {
 			else if (code==CODE_POWER)		{ btn = BTN_POWER; 			id = BTN_ID_POWER; }
 			else if (code==CODE_POWEROFF)	{ btn = BTN_POWEROFF;		id = BTN_ID_POWEROFF; } // nano-only
 		}
-		else if (event.type==SDL_JOYBUTTONDOWN || event.type==SDL_JOYBUTTONUP) {
-			uint8_t joy = event.jbutton.button;
-			pressed = event.type==SDL_JOYBUTTONDOWN;
-			// LOG_info("joy event: %i (%i)\n", joy,pressed);
-				 if (joy==JOY_UP) 		{ btn = BTN_DPAD_UP; 		id = BTN_ID_DPAD_UP; }
- 			else if (joy==JOY_DOWN)		{ btn = BTN_DPAD_DOWN; 		id = BTN_ID_DPAD_DOWN; }
-			else if (joy==JOY_LEFT)		{ btn = BTN_DPAD_LEFT; 		id = BTN_ID_DPAD_LEFT; }
-			else if (joy==JOY_RIGHT)	{ btn = BTN_DPAD_RIGHT; 	id = BTN_ID_DPAD_RIGHT; }
-			else if (joy==JOY_A)		{ btn = BTN_A; 				id = BTN_ID_A; }
-			else if (joy==JOY_B)		{ btn = BTN_B; 				id = BTN_ID_B; }
-			else if (joy==JOY_X)		{ btn = BTN_X; 				id = BTN_ID_X; }
-			else if (joy==JOY_Y)		{ btn = BTN_Y; 				id = BTN_ID_Y; }
-			else if (joy==JOY_START)	{ btn = BTN_START; 			id = BTN_ID_START; }
-			else if (joy==JOY_SELECT)	{ btn = BTN_SELECT; 		id = BTN_ID_SELECT; }
-			else if (joy==JOY_MENU)		{ btn = BTN_MENU; 			id = BTN_ID_MENU; }
-			else if (joy==JOY_MENU_ALT) { btn = BTN_MENU; 			id = BTN_ID_MENU; }
-			else if (joy==JOY_MENU_ALT2){ btn = BTN_MENU; 			id = BTN_ID_MENU; }
-			else if (joy==JOY_L1)		{ btn = BTN_L1; 			id = BTN_ID_L1; }
-			else if (joy==JOY_L2)		{ btn = BTN_L2; 			id = BTN_ID_L2; }
-			else if (joy==JOY_L3)		{ btn = BTN_L3; 			id = BTN_ID_L3; }
-			else if (joy==JOY_R1)		{ btn = BTN_R1; 			id = BTN_ID_R1; }
-			else if (joy==JOY_R2)		{ btn = BTN_R2; 			id = BTN_ID_R2; }
-			else if (joy==JOY_R3)		{ btn = BTN_R3; 			id = BTN_ID_R3; }
-			else if (joy==JOY_PLUS)		{ btn = BTN_PLUS; 			id = BTN_ID_PLUS; }
-			else if (joy==JOY_MINUS)	{ btn = BTN_MINUS; 			id = BTN_ID_MINUS; }
-			else if (joy==JOY_POWER)	{ btn = BTN_POWER; 			id = BTN_ID_POWER; }
+		else if (event.type==SDL_CONTROLLERDEVICEADDED) {
+			pad_add(event.cdevice.which);        // device index
 		}
-		else if (event.type==SDL_JOYHATMOTION) {
-			int hats[4] = {-1,-1,-1,-1}; // -1=no change,0=up,1=down,2=left,3=right btn_ids
-			int hat = event.jhat.value;
-			// LOG_info("hat event: %i\n", hat);
-			// TODO: safe to assume hats will always be the primary dpad?
-			// TODO: this is literally a bitmask, make it one (oh, except there's 3 states...)
-			switch (hat) {
-				case SDL_HAT_UP:			hats[0]=1;	  hats[1]=0;	hats[2]=0;	  hats[3]=0;	break;
-				case SDL_HAT_DOWN:			hats[0]=0;	  hats[1]=1;	hats[2]=0;	  hats[3]=0;	break;
-				case SDL_HAT_LEFT:			hats[0]=0;	  hats[1]=0;	hats[2]=1;	  hats[3]=0;	break;
-				case SDL_HAT_RIGHT:			hats[0]=0;	  hats[1]=0;	hats[2]=0;	  hats[3]=1;	break;
-				case SDL_HAT_LEFTUP:		hats[0]=1;	  hats[1]=0;	hats[2]=1;	  hats[3]=0;	break;
-				case SDL_HAT_LEFTDOWN:		hats[0]=0;	  hats[1]=1;	hats[2]=1;	  hats[3]=0;	break;
-				case SDL_HAT_RIGHTUP:		hats[0]=1;	  hats[1]=0;	hats[2]=0;	  hats[3]=1;	break;
-				case SDL_HAT_RIGHTDOWN:		hats[0]=0;	  hats[1]=1;	hats[2]=0;	  hats[3]=1;	break;
-				case SDL_HAT_CENTERED:		hats[0]=0;	  hats[1]=0;	hats[2]=0;	  hats[3]=0;	break;
+		else if (event.type==SDL_CONTROLLERDEVICEREMOVED) {
+			pad_remove(event.cdevice.which);     // instance id
+		}
+		else if (event.type==SDL_CONTROLLERBUTTONDOWN || event.type==SDL_CONTROLLERBUTTONUP) {
+			pressed = event.type==SDL_CONTROLLERBUTTONDOWN;
+			// Semantic mapping names the buttons; triggers (axes) stay unmapped.
+			switch (event.cbutton.button) {
+				case SDL_CONTROLLER_BUTTON_A:				btn = BTN_A;			id = BTN_ID_A;			break;
+				case SDL_CONTROLLER_BUTTON_B:				btn = BTN_B;			id = BTN_ID_B;			break;
+				case SDL_CONTROLLER_BUTTON_X:				btn = BTN_X;			id = BTN_ID_X;			break;
+				case SDL_CONTROLLER_BUTTON_Y:				btn = BTN_Y;			id = BTN_ID_Y;			break;
+				case SDL_CONTROLLER_BUTTON_BACK:			btn = BTN_SELECT;		id = BTN_ID_SELECT;		break;
+				case SDL_CONTROLLER_BUTTON_START:			btn = BTN_START;		id = BTN_ID_START;		break;
+				case SDL_CONTROLLER_BUTTON_GUIDE:			btn = BTN_MENU;			id = BTN_ID_MENU;		break;
+				case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:	btn = BTN_L1;			id = BTN_ID_L1;			break;
+				case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:	btn = BTN_R1;			id = BTN_ID_R1;			break;
+				case SDL_CONTROLLER_BUTTON_DPAD_UP:			btn = BTN_DPAD_UP;		id = BTN_ID_DPAD_UP;	break;
+				case SDL_CONTROLLER_BUTTON_DPAD_DOWN:		btn = BTN_DPAD_DOWN;	id = BTN_ID_DPAD_DOWN;	break;
+				case SDL_CONTROLLER_BUTTON_DPAD_LEFT:		btn = BTN_DPAD_LEFT;	id = BTN_ID_DPAD_LEFT;	break;
+				case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:		btn = BTN_DPAD_RIGHT;	id = BTN_ID_DPAD_RIGHT;	break;
+				case SDL_CONTROLLER_BUTTON_LEFTSTICK:		btn = BTN_L3;			id = BTN_ID_L3;			break;
+				case SDL_CONTROLLER_BUTTON_RIGHTSTICK:		btn = BTN_R3;			id = BTN_ID_R3;			break;
 				default: break;
-			}
-			
-			for (id=0; id<4; id++) {
-				int state = hats[id];
-				btn = 1 << id;
-				if (state==0) {
-					pad.is_pressed		&= ~btn; // unset
-					pad.just_repeated	&= ~btn; // unset
-					pad.just_released	|= btn; // set
-				}
-				else if (state==1 && (pad.is_pressed & btn)==BTN_NONE) {
-					pad.just_pressed	|= btn; // set
-					pad.just_repeated	|= btn; // set
-					pad.is_pressed		|= btn; // set
-					pad.repeat_at[id]	= tick + PAD_REPEAT_DELAY;
-				}
-			}
-			btn = BTN_NONE; // already handled, force continue
-		}
-		else if (event.type==SDL_JOYAXISMOTION) {
-			int axis = event.jaxis.axis;
-			int val = event.jaxis.value;
-			// LOG_info("axis: %i (%i)\n", axis,val);
-			
-			// triggers on tg5040
-			if (axis==AXIS_L2) {
-				btn = BTN_L2;
-				id = BTN_ID_L2;
-				pressed = val>0;
-			}
-			else if (axis==AXIS_R2) {
-				btn = BTN_R2;
-				id = BTN_ID_R2;
-				pressed = val>0;
-			}
-			
-			else if (axis==AXIS_LX) { pad.laxis.x = val; PAD_setAnalog(BTN_ID_ANALOG_LEFT, BTN_ID_ANALOG_RIGHT, val, tick+PAD_REPEAT_DELAY); }
-			else if (axis==AXIS_LY) { pad.laxis.y = val; PAD_setAnalog(BTN_ID_ANALOG_UP,   BTN_ID_ANALOG_DOWN,  val, tick+PAD_REPEAT_DELAY); }
-			else if (axis==AXIS_RX) pad.raxis.x = val;
-			else if (axis==AXIS_RY) pad.raxis.y = val;
-			
-			// axis will fire off what looks like a release
-			// before the first press but you can't release
-			// a button that wasn't pressed
-			if (!pressed && btn!=BTN_NONE && !(pad.is_pressed & btn)) {
-				// LOG_info("cancel: %i\n", axis);
-				btn = BTN_NONE;
 			}
 		}
 		// else if (event.type==SDL_QUIT) PWR_powerOff(); // added for macOS debug

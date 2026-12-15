@@ -9,7 +9,8 @@
 
 ///////////////////////////////
 
-// No physical buttons: everything arrives as an SDL joystick (Logitech F310).
+// No keys on the device itself: BUTTON_*/CODE_* never fire, and every input
+// arrives through the SDL joystick path.
 #define BUTTON_UP		BUTTON_NA
 #define BUTTON_DOWN		BUTTON_NA
 #define BUTTON_LEFT		BUTTON_NA
@@ -65,30 +66,28 @@
 
 ///////////////////////////////
 
-// Logitech F310, joydev numbering (same in D-Input and XInput).
-// A=0 and B=1 were confirmed on the board; the d-pad is hat 0, handled by the
-// generic PLAT_pollInput fallback in common/api.c.
+// No raw joystick buttons: SDL2 maps buttons by name.
 #define JOY_UP			JOY_NA
 #define JOY_DOWN		JOY_NA
 #define JOY_LEFT		JOY_NA
 #define JOY_RIGHT		JOY_NA
 
-#define JOY_SELECT		6	// Back
-#define JOY_START		7
+#define JOY_SELECT		JOY_NA
+#define JOY_START		JOY_NA
 
-#define JOY_A			0
-#define JOY_B			1
-#define JOY_X			2
-#define JOY_Y			3
+#define JOY_A			JOY_NA
+#define JOY_B			JOY_NA
+#define JOY_X			JOY_NA
+#define JOY_Y			JOY_NA
 
-#define JOY_L1			4
-#define JOY_R1			5
-#define JOY_L2			JOY_NA	// triggers are axes in both modes
+#define JOY_L1			JOY_NA
+#define JOY_R1			JOY_NA
+#define JOY_L2			JOY_NA
 #define JOY_R2			JOY_NA
 #define JOY_L3			JOY_NA
 #define JOY_R3			JOY_NA
 
-#define JOY_MENU		8	// Guide: opens the in-game menu
+#define JOY_MENU		JOY_NA
 #define JOY_POWER		JOY_NA
 #define JOY_PLUS		JOY_NA
 #define JOY_MINUS		JOY_NA
