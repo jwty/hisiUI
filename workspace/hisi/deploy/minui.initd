@@ -2,8 +2,8 @@
 # MinUI frontend: one /dev/fb0 holder, HDMI audio, and the menu↔pak loop.
 #
 # Reference integration for the current Alpine image. The scripts it starts
-# (session.sh, nes-pak-launch.sh) are init-agnostic; another init only needs an
-# equivalent supervisor around them.
+# (session.sh and the pak launch scripts) are init-agnostic; another init only
+# needs an equivalent supervisor around them.
 #
 # The loop itself lives in session.sh; this unit only supervises it. Restart
 # policy: if the supervisor dies, bring it back; the loop has its own backoff for

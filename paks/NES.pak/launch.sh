@@ -1,5 +1,5 @@
 #!/bin/sh
-# SNES.pak -- minarch with the snes9x2005_plus core.
+# NES.pak -- minarch, MinUI's own libretro frontend, with the FCEUmm core.
 
 PLATFORM=hisi
 SDCARD_PATH=/opt/minui
@@ -21,4 +21,5 @@ cd "$USERDATA_PATH" || exit 1
 HOME="$USERDATA_PATH"
 export HOME
 
-exec "$CORES_PATH/minarch.elf" "$CORES_PATH/snes9x2005_libretro.so" "$ROM"
+: > /run/minui/hb 2>/dev/null
+exec "$CORES_PATH/minarch.elf" "$CORES_PATH/fceumm_libretro.so" "$ROM"
