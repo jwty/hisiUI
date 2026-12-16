@@ -28,6 +28,7 @@ LOG_MAX=524288          # 512 KiB
 RUN_DIR=/run/minui
 NEXT_PATH=$RUN_DIR/next
 EXEC_PATH=$RUN_DIR/exec
+ACTIVE_PID=$RUN_DIR/active.pid
 KEEPER=/usr/local/sbin/hisi-vo-init
 USERDATA=/opt/minui/.userdata/shared/.minui
 SLEEP_PATH=$RUN_DIR/sleep
@@ -53,28 +54,53 @@ heartbeat_age() {
 	echo $((now - m))
 }
 
-# Pets while the frontend is making progress. A stale heartbeat kills the app,
-# never the box: the loop then restarts it, and a genuinely wedged driver shows
-# up as this repeating rather than as a surprise reboot.
+# Pets while the foreground app is making progress. A job that never touches
+# the heartbeat (a non-drawing tool) is logged once and left alone; a job that
+# touches it and then goes stale is killed by process group.
 pet_loop() {
 	stale_kills=0
+	job=""
+	job_started=0
+	monitored=0
+	unmonitored_logged=0
 	while :; do
 		# 3>&- matters: a child that inherits the watchdog fd would keep the
 		# device open after this loop is killed, delaying the V-close disarm.
 		sleep "$PET_INTERVAL" 3>&-
-		age=$(heartbeat_age)
-		if [ "$age" -le "$HB_STALE" ]; then
-			[ "$age" -gt "$HB_QUIET" ] && log "watchdog: heartbeat gap ${age}s"
-		else
-			log "watchdog: heartbeat ${age}s stale, restarting frontend"
-			for p in $(pidof minui.elf) $(pidof minarch.elf); do
-				kill -9 "$p" 2>/dev/null
-			done
-			: > "$HB"       # give the replacement a fresh window
-			stale_kills=$((stale_kills + 1))
-			if [ "$stale_kills" -ge 3 ]; then
-				log "watchdog: ${stale_kills} staleness restarts (L3: would reboot here)"
-				stale_kills=0
+		now=$(date +%s)
+		pid=$(cat "$ACTIVE_PID" 2>/dev/null)
+		case "$pid" in
+		''|*[!0-9]*) pid="" ;;
+		esac
+		if [ -z "$pid" ]; then
+			job=""
+		elif [ "$pid" != "$job" ]; then
+			job=$pid
+			job_started=$now
+			monitored=0
+			unmonitored_logged=0
+		fi
+		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+			[ -e "$HB" ] && monitored=1
+			if [ "$monitored" = 1 ]; then
+				age=$(heartbeat_age)
+				if [ "$age" -gt "$HB_STALE" ]; then
+					log "watchdog: heartbeat ${age}s stale, killing job $pid"
+					[ "$pid" -gt 1 ] && kill -9 -"$pid" 2>/dev/null
+					rm -f "$HB"
+					stale_kills=$((stale_kills + 1))
+					if [ "$stale_kills" -ge 3 ]; then
+						log "watchdog: ${stale_kills} staleness restarts (L3: would reboot here)"
+						stale_kills=0
+					fi
+					job=""
+				elif [ "$age" -gt "$HB_QUIET" ]; then
+					log "watchdog: heartbeat gap ${age}s"
+				fi
+			elif [ "$unmonitored_logged" = 0 ] &&
+			     [ $((now - job_started)) -ge "$HB_STALE" ]; then
+				log "watchdog: job $pid does not pet the heartbeat; not monitored"
+				unmonitored_logged=1
 			fi
 		fi
 		printf '.' >&3 2>/dev/null || { log "watchdog: pet failed"; return; }
@@ -132,8 +158,12 @@ watchdog_stop() {
 child=""
 on_stop() {
 	log "stopping"
+	p=$(cat "$ACTIVE_PID" 2>/dev/null)
+	case "$p" in ''|*[!0-9]*) p="" ;; esac
+	[ -n "$p" ] && [ "$p" -gt 1 ] && kill -9 -"$p" 2>/dev/null
 	[ -n "$child" ] && kill -9 "$child" 2>/dev/null
 	kill -9 $(pidof minui.elf) $(pidof minarch.elf) 2>/dev/null
+	rm -f "$ACTIVE_PID"
 	watchdog_stop
 	# The canvas holder outlives the session: it belongs to hisi-media, or was
 	# started here as a fallback. Killing it would blank the panel until
@@ -143,11 +173,16 @@ on_stop() {
 trap on_stop TERM INT
 
 # Run a command in the background and wait, so signals are handled while it runs.
+# Its process group is recorded for the stale watchdog and on_stop.
 run_bg() {
-	"$@" >> "$LOG" 2>&1 3>&- &
+	rm -f "$HB" "$ACTIVE_PID"
+	: > "$HB"
+	setsid "$@" >> "$LOG" 2>&1 3>&- &
 	child=$!
+	echo "$child" > "$ACTIVE_PID"
 	wait "$child"
 	rc=$?
+	rm -f "$ACTIVE_PID"
 	child=""
 	return $rc
 }
@@ -194,6 +229,13 @@ start_keeper() {
 # Clear anything a previous (killed) session left behind, so a restart cannot end
 # up with two launchers or two games.
 kill_strays() {
+	p=$(cat "$ACTIVE_PID" 2>/dev/null)
+	case "$p" in ''|*[!0-9]*) p="" ;; esac
+	if [ -n "$p" ] && [ "$p" -gt 1 ]; then
+		log "stray job group $p: killing"
+		kill -9 -"$p" 2>/dev/null
+	fi
+	rm -f "$ACTIVE_PID"
 	for p in $(pidof minui.elf) $(pidof minarch.elf); do
 		log "stray pid $p: killing"
 		kill -9 "$p" 2>/dev/null
@@ -271,10 +313,13 @@ while [ -f "$EXEC_PATH" ]; do
 			enable_audio
 			audio_dirty=0
 		fi
-		eval "$cmd" >> "$LOG" 2>&1 3>&- &
+		rm -f "$HB" "$ACTIVE_PID"
+		setsid sh -c "$cmd" >> "$LOG" 2>&1 3>&- &
 		child=$!
+		echo "$child" > "$ACTIVE_PID"
 		wait "$child"
 		pak_rc=$?
+		rm -f "$ACTIVE_PID"
 		child=""
 		log "pak: exit $pak_rc"
 		# Re-assert AO before every launch: a crash or kill leaves it claimed,
