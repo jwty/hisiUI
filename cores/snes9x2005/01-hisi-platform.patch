@@ -1,0 +1,45 @@
+diff --git a/Makefile b/Makefile
+index a8b6835..ac2398d 100644
+--- a/Makefile
++++ b/Makefile
+@@ -292,6 +292,31 @@ else ifeq ($(platform), miyoo)
+ 	FLAGS += -fomit-frame-pointer -ffast-math -march=armv5te -mtune=arm926ej-s
+ 	FLAGS += -DFAST_ALIGNED_LSB_WORD_ACCESS -fno-unroll-loops
+ 
++# HISILICON HI3536DV100 (KG-NVR2018L): Cortex-A7, hard-float, NEON
++else ifeq ($(platform), hisi)
++	TARGET := $(TARGET_NAME)_libretro.so
++	CC = $(CROSS_COMPILE)gcc
++	CXX = $(CROSS_COMPILE)g++
++	AR = $(CROSS_COMPILE)ar
++	fpic := -fPIC
++	SHARED := -shared -Wl,--version-script=link.T -Wl,--no-undefined
++	CFLAGS += -flto \
++	-fdata-sections -ffunction-sections -Wl,--gc-sections \
++	-fno-stack-protector -fno-ident -fomit-frame-pointer \
++	-falign-functions=1 -falign-jumps=1 -falign-loops=1 \
++	-fno-unwind-tables -fno-asynchronous-unwind-tables -fno-unroll-loops \
++	-fmerge-all-constants -fno-math-errno \
++	-mthumb -march=armv7-a -mtune=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard
++	CFLAGS += -DLSB_FIRST -DFAST_ALIGNED_LSB_WORD_ACCESS -DRIGHTSHIFT_IS_SAR
++	CXXFLAGS += $(CFLAGS)
++	CPPFLAGS += $(CFLAGS)
++	ASFLAGS += $(CFLAGS)
++	HAVE_NEON = 1
++	ARCH = arm
++	BUILTIN_GPU = neon
++	USE_DYNAREC = 1
++	LDFLAGS += -flto -mthumb -march=armv7-a -mtune=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static-libgcc -static-libstdc++
++
+ # (armv7 a7, hard point, neon based) ### 
+ # NESC, SNESC, C64 mini 
+ else ifeq ($(platform), classic_armv7_a7)
+@@ -582,5 +607,7 @@ endif
+ ifeq ($(DEBUG),1)
+ 	FLAGS += -O0 -g
+-else
++else ifeq ($(platform), hisi)
++	FLAGS += -O3 -DNDEBUG
++else
+ 	FLAGS += -O2 -DNDEBUG
+ endif

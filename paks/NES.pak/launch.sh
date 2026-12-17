@@ -1,5 +1,5 @@
 #!/bin/sh
-# NES.pak -- minarch, MinUI's own libretro frontend, with the FCEUmm core.
+# NES.pak -- minarch, MinUI's own libretro frontend, with the QuickNES core.
 
 PLATFORM=hisi
 SDCARD_PATH=/opt/minui
@@ -22,4 +22,4 @@ HOME="$USERDATA_PATH"
 export HOME
 
 : > /run/minui/hb 2>/dev/null
-exec "$CORES_PATH/minarch.elf" "$CORES_PATH/fceumm_libretro.so" "$ROM"
+exec "$CORES_PATH/minarch.elf" "$CORES_PATH/quicknes_libretro.so" "$ROM"

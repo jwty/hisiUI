@@ -1,5 +1,5 @@
 #!/bin/sh
-# SNES.pak -- minarch with the snes9x2005_plus core.
+# SNES.pak -- minarch with the snes9x2005 core.
 
 PLATFORM=hisi
 SDCARD_PATH=/opt/minui
