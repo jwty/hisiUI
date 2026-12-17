@@ -179,8 +179,17 @@ void GFX_setVsync(int vsync) {
 }
 
 
-#define FRAME_BUDGET 17 // 60fps
+static int frame_budget = 17; // ms, derived from core fps by GFX_setFrameRate
 static uint32_t frame_start = 0;
+
+void GFX_setFrameRate(double fps) {
+	if (!(fps > 1.0) || fps > 1000.0) fps = 60.0;
+	double period_ms = 1000.0 / fps;
+	int budget = (int)period_ms;
+	if ((double)budget < period_ms) budget++;
+	frame_budget = budget < 1 ? 1 : budget;
+	PLAT_setFrameRate(fps);
+}
 
 // Liveness beacon for the supervisor: the main loop is the only proof that the
 // app is still making progress, so this is the single writer. One update per
@@ -273,19 +282,19 @@ static void GFX_dimTick(void) {
 	PLAT_setDim(dim_level);
 }
 void GFX_flip(SDL_Surface* screen) {
-	int should_vsync = (gfx.vsync!=VSYNC_OFF && (gfx.vsync==VSYNC_STRICT || frame_start==0 || SDL_GetTicks()-frame_start<FRAME_BUDGET));
+	int should_vsync = (gfx.vsync!=VSYNC_OFF && (gfx.vsync==VSYNC_STRICT || frame_start==0 || SDL_GetTicks()-frame_start<frame_budget));
 	PLAT_flip(screen, should_vsync);
 }
 void GFX_sync(void) {
 	uint32_t frame_duration = SDL_GetTicks() - frame_start;
 	if (gfx.vsync!=VSYNC_OFF) {
 		// this limiting condition helps SuperFX chip games
-		if (gfx.vsync==VSYNC_STRICT || frame_start==0 || frame_duration<FRAME_BUDGET) { // only wait if we're under frame budget
-			PLAT_vsync(FRAME_BUDGET-frame_duration);
+		if (gfx.vsync==VSYNC_STRICT || frame_start==0 || frame_duration<frame_budget) { // only wait if we're under frame budget
+			PLAT_vsync(frame_budget-frame_duration);
 		}
 	}
 	else {
-		if (frame_duration<FRAME_BUDGET) SDL_Delay(FRAME_BUDGET-frame_duration);
+		if (frame_duration<frame_budget) SDL_Delay(frame_budget-frame_duration);
 	}
 }
 
@@ -1026,6 +1035,13 @@ static struct SND_Context {
 	int frame_filled; // max_buf_w
 	
 	SND_Resampler resample;
+	int rate_feedback;      // 60 Hz-class panel-clocked cores
+	int rate_ppm;           // feedback adjustment to input rate
+	uint32_t rate_last_ms;  // feedback tick throttle
+	double lin_step;        // input samples per output frame
+	double lin_phase;       // interpolation phase in [0,1)
+	int lin_have;
+	SND_Frame lin_prev;
 } snd = {0};
 static void SND_audioCallback(void* userdata, uint8_t* stream, int len) { // plat_sound_callback
 	
@@ -1104,8 +1120,69 @@ static int SND_resampleNear(SND_Frame frame) { // audio_resample_nearest
 
 	return consumed;
 }
+static int SND_resampleLinear(SND_Frame frame) {
+	if (!snd.lin_have) {
+		snd.lin_prev = frame;
+		snd.lin_have = 1;
+		snd.lin_phase = 0.0;
+		return 1;
+	}
+	if (snd.lin_phase >= 1.0) {
+		snd.lin_phase -= 1.0;
+		snd.lin_prev = frame;
+		return 1;
+	}
+	double p = snd.lin_phase;
+	double l = snd.lin_prev.left + ((double)frame.left - snd.lin_prev.left) * p;
+	double r = snd.lin_prev.right + ((double)frame.right - snd.lin_prev.right) * p;
+	SND_Frame o;
+	o.left = (int16_t)(l + (l >= 0.0 ? 0.5 : -0.5));
+	o.right = (int16_t)(r + (r >= 0.0 ? 0.5 : -0.5));
+	snd.buffer[snd.frame_in++] = o;
+	if (snd.frame_in >= snd.frame_count) snd.frame_in = 0;
+	snd.lin_phase += snd.lin_step;
+	if (snd.lin_phase >= 1.0) {
+		snd.lin_phase -= 1.0;
+		snd.lin_prev = frame;
+		return 1;
+	}
+	return 0;
+}
+static void SND_updateLinearStep(void) {
+	double in_eff = (double)snd.sample_rate_in *
+	                (1.0 + (double)snd.rate_ppm / 1e6);
+	snd.lin_step = in_eff / snd.sample_rate_out;
+}
+static void SND_rateFeedbackTick(void) {
+	uint32_t now = SDL_GetTicks();
+	if (now - snd.rate_last_ms < 12) return;
+	snd.rate_last_ms = now;
+	if (gfx.vsync == VSYNC_OFF || !PLAT_panelPaced()) {
+		if (snd.rate_ppm != 0) {
+			snd.rate_ppm = 0;
+			SND_updateLinearStep();
+		}
+		return;
+	}
+	int occ = snd.frame_in - snd.frame_out;
+	if (occ < 0) occ += (int)snd.frame_count;
+	int target = (int)snd.frame_count / 2;
+	int dead = (int)snd.frame_count / 4;
+	int before = snd.rate_ppm;
+	if (occ > target + dead) snd.rate_ppm += 150;
+	else if (occ < target - dead) snd.rate_ppm -= 150;
+	if (snd.rate_ppm > 5000) snd.rate_ppm = 5000;
+	if (snd.rate_ppm < -5000) snd.rate_ppm = -5000;
+	if (snd.rate_ppm != before) SND_updateLinearStep();
+}
 static void SND_selectResampler(void) { // plat_sound_select_resampler
-	if (snd.sample_rate_in==snd.sample_rate_out) {
+	if (snd.rate_feedback) {
+		snd.lin_have = 0;
+		snd.lin_phase = 0.0;
+		SND_updateLinearStep();
+		snd.resample = SND_resampleLinear;
+	}
+	else if (snd.sample_rate_in==snd.sample_rate_out) {
 		snd.resample =  SND_resampleNone;
 	}
 	else {
@@ -1145,6 +1222,7 @@ size_t SND_batchSamples(const SND_Frame* frames, size_t frame_count) { // plat_s
 			consumed += consumed_frames;
 		}
 	}
+	if (snd.rate_feedback) SND_rateFeedbackTick();
 	SDL_UnlockAudio();
 	
 	return consumed;
@@ -1178,13 +1256,19 @@ void SND_init(double sample_rate, double frame_rate) { // plat_sound_init
 	snd.buffer_seconds = 5;
 	snd.sample_rate_in  = sample_rate;
 	snd.sample_rate_out = spec_out.freq;
+	snd.rate_feedback = (frame_rate >= 59.0 && frame_rate <= 61.0) &&
+	                    PLAT_panelPaced() && gfx.vsync != VSYNC_OFF;
+	snd.rate_ppm = 0;
+	snd.rate_last_ms = 0;
 	
 	SND_selectResampler();
 	SND_resizeBuffer();
 	
 	SDL_PauseAudio(0);
 
-	LOG_info("sample rate: %i (req) %i (rec) [samples %i]\n", snd.sample_rate_in, snd.sample_rate_out, SAMPLES);
+	LOG_info("sample rate: %i (req) %i (rec) [samples %i]%s\n",
+	         snd.sample_rate_in, snd.sample_rate_out, SAMPLES,
+	         snd.rate_feedback ? " feedback" : "");
 	snd.initialized = 1;
 }
 void SND_quit(void) { // plat_sound_finish

@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -38,6 +39,10 @@ static size_t fb_page_bytes = 0;
 static int fb_page = 0;              // page being drawn into
 static int fb_paged = 0;
 static int fb_vblank = 1;            // present on the panel's vblank (default)
+static double frame_rate = 60.0;     // core fps, set by minarch after load
+static int frame_rate_panel_locked = 1;
+static uint64_t frame_period_ns = 16666667ull;
+static uint64_t next_ns = 0;
 
 #ifndef FBIOGET_VBLANK_HIFB
 #define FBIOGET_VBLANK_HIFB _IO('F', 100)
@@ -278,28 +283,49 @@ void PLAT_blitRenderer(GFX_Renderer* renderer) {
 	                           renderer->dst_p);
 }
 
+static uint64_t monotonic_ns(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+void PLAT_setFrameRate(double fps) {
+	if (!(fps > 1.0) || fps > 1000.0) fps = 60.0;
+	frame_rate = fps;
+	frame_period_ns = (uint64_t)(1e9 / fps + 0.5);
+	frame_rate_panel_locked = (fps >= 59.0 && fps <= 61.0);
+	next_ns = 0;
+}
+
+int PLAT_panelPaced(void) {
+	return fb_paged && fb_vblank && frame_rate_panel_locked;
+}
+
 void PLAT_flip(SDL_Surface* screen, int sync) {
 	(void)screen;
 	if (!video) return;
 
-	// Frame pacing: wait for the panel's blanking interval before presenting,
-	// which moves the page swap out of the scan.  MINUI_VBLANK=0 restores the
-	// wall-clock deadline.  GFX_flip clears `sync` after an overrun, so a late
+	// Frame pacing. 60 Hz-class cores present on the panel's blanking
+	// interval; materially different rates (e.g. PAL 50 Hz) use a
+	// rate-keyed deadline instead, re-anchoring if more than two periods
+	// early or late. GFX_flip clears `sync` after an overrun, so a late
 	// frame is presented at once rather than missing a whole period.
-	static uint64_t next = 0;
-	if (sync && fb_paged && fb_vblank) {
+	uint64_t period = frame_period_ns;
+	if (sync && fb_paged && fb_vblank && frame_rate_panel_locked) {
 		if (ioctl(fb_fd, FBIOGET_VBLANK_HIFB)) fb_vblank = 0; // fall back
 	}
 	else if (sync) {
-		struct timespec ts;
-		clock_gettime(CLOCK_MONOTONIC, &ts);
-		uint64_t t = (uint64_t)ts.tv_sec * 1000000ull + ts.tv_nsec / 1000;
-		// Fixed 60 Hz phase: advance the deadline by one period and sleep the
-		// remainder, instead of re-anchoring after the sleep (which folds the
-		// drawing cost into the period and loses a frame per overrun).
-		if (!next || t > next + 100000) next = t;
-		next += 16666;
-		if (t < next) usleep(next - t);
+		uint64_t t = monotonic_ns();
+		if (!next_ns || t > next_ns + period * 2 || t + period * 2 < next_ns)
+			next_ns = t;
+		next_ns += period;
+		if (t < next_ns) {
+			struct timespec deadline;
+			deadline.tv_sec = (time_t)(next_ns / 1000000000ull);
+			deadline.tv_nsec = (long)(next_ns % 1000000000ull);
+			while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME,
+			                       &deadline, NULL) == EINTR) { }
+		}
 	}
 
 	if (fb_paged) {

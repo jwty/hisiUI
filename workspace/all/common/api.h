@@ -158,7 +158,8 @@ void GFX_dimTo(int level, int ms); // ramp, advanced once per frame
 void GFX_startFrame(void);
 void GFX_flip(SDL_Surface* screen);
 #define GFX_supportsOverscan PLAT_supportsOverscan // (void)
-void GFX_sync(void); // call this to maintain 60fps when not calling GFX_flip() this frame
+void GFX_sync(void); // call this to maintain the frame rate when not calling GFX_flip() this frame
+void GFX_setFrameRate(double fps); // update pacing budget and platform rate
 void GFX_quit(void);
 
 enum {
@@ -300,6 +301,8 @@ void PLAT_vsync(int remaining);
 scaler_t PLAT_getScaler(GFX_Renderer* renderer);
 void PLAT_blitRenderer(GFX_Renderer* renderer);
 void PLAT_flip(SDL_Surface* screen, int sync);
+void PLAT_setFrameRate(double fps);
+int PLAT_panelPaced(void);
 int PLAT_supportsOverscan(void);
 
 void PLAT_powerOff(void);
