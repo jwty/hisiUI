@@ -22,7 +22,9 @@
 #
 # Logs go to tmpfs and are size-capped: a failing loop must not fill RAM.
 
-SDCARD_PATH=/opt/minui
+SYSTEM_PATH=/opt/minui
+DATA_PATH=/data
+export SYSTEM_PATH DATA_PATH
 LOG=/tmp/minui.log
 LOG_MAX=524288          # 512 KiB
 RUN_DIR=/run/minui
@@ -30,7 +32,7 @@ NEXT_PATH=$RUN_DIR/next
 EXEC_PATH=$RUN_DIR/exec
 ACTIVE_PID=$RUN_DIR/active.pid
 KEEPER=/usr/local/sbin/hisi-vo-init
-USERDATA=/opt/minui/.userdata/shared/.minui
+USERDATA="$DATA_PATH/.userdata/shared/.minui"
 SLEEP_PATH=$RUN_DIR/sleep
 AUTO_RESUME_PATH=$RUN_DIR/auto_resume
 WATCHDOG=/dev/watchdog
@@ -46,6 +48,50 @@ log() {
 cap_log() {
 	[ -f "$LOG" ] || return 0
 	[ "$(wc -c < "$LOG")" -gt "$LOG_MAX" ] && : > "$LOG"
+}
+
+# Mount the removable data partition (labelled MINUIDATA) at DATA_PATH.
+# Init must not depend on it; if absent, use a volatile tmpfs so the launcher
+# still starts with an empty library instead of crash-looping.
+mount_data() {
+	if grep -q " $DATA_PATH " /proc/mounts 2>/dev/null; then
+		return 0
+	fi
+	mkdir -p "$DATA_PATH" 2>/dev/null || true
+	dev=$(findfs LABEL=MINUIDATA 2>/dev/null || true)
+	if [ -n "$dev" ]; then
+		if mount -t ext4 -o rw,noatime "$dev" "$DATA_PATH" 2>/dev/null; then
+			log "data: mounted $dev on $DATA_PATH"
+		elif mount -t vfat -o rw,noatime,utf8=1 "$dev" "$DATA_PATH" 2>/dev/null; then
+			log "data: mounted $dev on $DATA_PATH"
+		fi
+	fi
+	if ! grep -q " $DATA_PATH " /proc/mounts 2>/dev/null; then
+		mount -t tmpfs -o size=16M,mode=0755 tmpfs "$DATA_PATH" 2>/dev/null || true
+		log "data: no MINUIDATA device; using volatile $DATA_PATH"
+	fi
+	mkdir -p "$DATA_PATH/Roms" "$DATA_PATH/Saves" "$DATA_PATH/Bios" \
+		"$DATA_PATH/.userdata/shared/.minui" "$DATA_PATH/.userdata/hisi/logs" \
+		"$DATA_PATH/Emus/hisi" "$DATA_PATH/Tools/hisi" 2>/dev/null || true
+}
+
+# Best-effort clean stop: flush and unmount DATA_PATH without hanging shutdown.
+# Abrupt power loss relies on the filesystem journal; mount_data() falls back to
+# volatile DATA_PATH if the device is left unmountable.
+stop_data() {
+	grep -q " $DATA_PATH " /proc/mounts 2>/dev/null || return 0
+	sync
+	if timeout 3 umount "$DATA_PATH" 2>/dev/null; then
+		log "data: unmounted $DATA_PATH"
+		return 0
+	fi
+	sleep 1
+	sync
+	if timeout 3 umount "$DATA_PATH" 2>/dev/null; then
+		log "data: unmounted $DATA_PATH"
+		return 0
+	fi
+	log "data: unmount $DATA_PATH timed out/busy"
 }
 
 heartbeat_age() {
@@ -164,6 +210,7 @@ on_stop() {
 	[ -n "$child" ] && kill -9 "$child" 2>/dev/null
 	kill -9 $(pidof minui.elf) $(pidof minarch.elf) 2>/dev/null
 	rm -f "$ACTIVE_PID"
+	stop_data
 	watchdog_stop
 	# The canvas holder outlives the session: it belongs to hisi-media, or was
 	# started here as a fallback. Killing it would blank the panel until
@@ -265,6 +312,7 @@ audio_dirty=1           # force the first re-assert
 cap_log
 mkdir -p /run/hisi "$RUN_DIR"
 kill_strays
+mount_data
 # Runtime state lives in /run and dies with a reboot; what survives is a
 # mid-sleep service restart, which is not a wake either. The userdata paths are
 # the pre-move location and are cleared once.
@@ -289,7 +337,7 @@ while [ -f "$EXEC_PATH" ]; do
 	cap_log
 	started=$(date +%s)
 	log "menu: start"
-	run_bg "$SDCARD_PATH/.system/hisi/bin/minui.elf"
+	run_bg "$SYSTEM_PATH/bin/minui.elf"
 	rc=$?
 	elapsed=$(( $(date +%s) - started ))
 	log "menu: exit $rc after ${elapsed}s"

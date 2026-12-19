@@ -10,14 +10,14 @@
 
 #define MAX_PATH 512
 
-#define ROMS_PATH SDCARD_PATH "/Roms"
-#define ROOT_SYSTEM_PATH SDCARD_PATH "/.system/"
-#define SYSTEM_PATH SDCARD_PATH "/.system/" PLATFORM
-#define RES_PATH SDCARD_PATH "/.system/res"
+#define ROMS_PATH DATA_PATH "/Roms"
+#define RES_PATH SYSTEM_PATH "/res"
 #define FONT_PATH RES_PATH "/BPreplayBold-unhinted.otf"
-#define USERDATA_PATH SDCARD_PATH "/.userdata/" PLATFORM
-#define SHARED_USERDATA_PATH SDCARD_PATH "/.userdata/shared"
+#define USERDATA_PATH DATA_PATH "/.userdata/" PLATFORM
+#define SHARED_USERDATA_PATH DATA_PATH "/.userdata/shared"
 #define PAKS_PATH SYSTEM_PATH "/paks"
+#define SYSTEM_TOOLS_PATH SYSTEM_PATH "/Tools"
+#define DATA_TOOLS_PATH DATA_PATH "/Tools/" PLATFORM
 #define RECENT_PATH SHARED_USERDATA_PATH "/.minui/recent.txt"
 #define IDLE_PATH SHARED_USERDATA_PATH "/.minui/idle.cfg"
 #define SETTINGS_PATH SHARED_USERDATA_PATH "/.minui/settings.cfg"
@@ -30,8 +30,8 @@
 #define AUTO_RESUME_PATH RUN_PATH "/auto_resume"
 #define AUTO_RESUME_SLOT 9
 
-#define FAUX_RECENT_PATH SDCARD_PATH "/Recently Played"
-#define COLLECTIONS_PATH SDCARD_PATH "/Collections"
+#define FAUX_RECENT_PATH DATA_PATH "/Recently Played"
+#define COLLECTIONS_PATH DATA_PATH "/Collections"
 
 #define LAST_PATH "/tmp/last.txt" // transient
 #define CHANGE_DISC_PATH "/tmp/change_disc.txt"

@@ -388,7 +388,7 @@ static Directory* Directory_new(char* path, int selected) {
 	Directory* self = malloc(sizeof(Directory));
 	self->path = strdup(path);
 	self->name = strdup(display_name);
-	if (exactMatch(path, SDCARD_PATH)) {
+	if (exactMatch(path, DATA_PATH)) {
 		self->entries = getRoot();
 	}
 	else if (exactMatch(path, FAUX_RECENT_PATH)) {
@@ -429,7 +429,7 @@ static void DirectoryArray_free(Array* self) {
 ///////////////////////////////////////
 
 typedef struct Recent {
-	char* path; // NOTE: this is without the SDCARD_PATH prefix!
+	char* path; // NOTE: this is without the DATA_PATH prefix!
 	char* alias;
 	int available;
 } Recent;
@@ -441,7 +441,7 @@ static Recent* Recent_new(char* path, char* alias) {
 	Recent* self = malloc(sizeof(Recent));
 
 	char sd_path[256]; // only need to get emu name
-	sprintf(sd_path, "%s%s", SDCARD_PATH, path);
+	sprintf(sd_path, "%s%s", DATA_PATH, path);
 
 	char emu_name[256];
 	getEmuName(sd_path, emu_name);
@@ -508,7 +508,7 @@ static void saveRecents(void) {
 	}
 }
 static void addRecent(char* path, char* alias) {
-	path += strlen(SDCARD_PATH); // makes paths platform agnostic
+	path += strlen(DATA_PATH); // makes paths platform agnostic
 	int id = RecentArray_indexOf(recents, path);
 	if (id==-1) { // add
 		while (recents->count>=MAX_RECENTS) {
@@ -531,7 +531,7 @@ static int hasEmu(char* emu_name) {
 	sprintf(pak_path, "%s/Emus/%s.pak/launch.sh", PAKS_PATH, emu_name);
 	if (exists(pak_path)) return 1;
 
-	sprintf(pak_path, "%s/Emus/%s/%s.pak/launch.sh", SDCARD_PATH, PLATFORM, emu_name);
+	sprintf(pak_path, "%s/Emus/%s/%s.pak/launch.sh", DATA_PATH, PLATFORM, emu_name);
 	return exists(pak_path);
 }
 static int hasCue(char* dir_path, char* cue_path) { // NOTE: dir_path not rom_path
@@ -578,7 +578,7 @@ static int hasRecents(void) {
 		char sd_path[256];
 		getFile(CHANGE_DISC_PATH, sd_path, 256);
 		if (exists(sd_path)) {
-			char* disc_path = sd_path + strlen(SDCARD_PATH); // makes path platform agnostic
+			char* disc_path = sd_path + strlen(DATA_PATH); // makes path platform agnostic
 			Recent* recent = Recent_new(disc_path, NULL);
 			if (recent->available) has += 1;
 			Array_push(recents, recent);
@@ -611,7 +611,7 @@ static int hasRecents(void) {
 			}
 			
 			char sd_path[256];
-			sprintf(sd_path, "%s%s", SDCARD_PATH, path);
+			sprintf(sd_path, "%s%s", DATA_PATH, path);
 			if (exists(sd_path)) {
 				if (recents->count<MAX_RECENTS) {
 					// this logic replaces an existing disc from a multi-disc game with the last used
@@ -800,8 +800,11 @@ static Array* getRoot(void) {
 	}
 	Array_free(entries); // root now owns entries' entries
 	
-	char* tools_path = SDCARD_PATH "/Tools/" PLATFORM;
-	if (exists(tools_path) && !simple_mode) Array_push(root, Entry_new(tools_path, ENTRY_DIR));
+	int system_tools = exists(SYSTEM_TOOLS_PATH);
+	if (!simple_mode && (system_tools || exists(DATA_TOOLS_PATH))) {
+		char* tools_path = system_tools ? SYSTEM_TOOLS_PATH : DATA_TOOLS_PATH;
+		Array_push(root, Entry_new(tools_path, ENTRY_DIR));
+	}
 	
 	return root;
 }
@@ -812,7 +815,7 @@ static Array* getRecents(void) {
 		if (!recent->available) continue;
 		
 		char sd_path[256];
-		sprintf(sd_path, "%s%s", SDCARD_PATH, recent->path);
+		sprintf(sd_path, "%s%s", DATA_PATH, recent->path);
 		int type = suffixMatch(".pak", sd_path) ? ENTRY_PAK : ENTRY_ROM; // ???
 		Entry* entry = Entry_new(sd_path, type);
 		if (recent->alias) {
@@ -834,7 +837,7 @@ static Array* getCollection(char* path) {
 			if (strlen(line)==0) continue; // skip empty lines
 			
 			char sd_path[256];
-			sprintf(sd_path, "%s%s", SDCARD_PATH, line);
+			sprintf(sd_path, "%s%s", DATA_PATH, line);
 			if (exists(sd_path)) {
 				int type = suffixMatch(".pak", sd_path) ? ENTRY_PAK : ENTRY_ROM; // ???
 				Array_push(entries, Entry_new(sd_path, type));
@@ -852,7 +855,7 @@ static Array* getCollection(char* path) {
 }
 static Array* getDiscs(char* path){
 	
-	// TODO: does path have SDCARD_PATH prefix?
+	// TODO: does path have DATA_PATH prefix?
 	
 	Array* entries = Array_new();
 	
@@ -950,6 +953,31 @@ static void addEntries(Array* entries, char* path) {
 	}
 }
 
+static void addToolsEntries(Array* entries) {
+	addEntries(entries, SYSTEM_TOOLS_PATH);
+	Array* data_entries = Array_new();
+	addEntries(data_entries, DATA_TOOLS_PATH);
+	for (int i=0; i<data_entries->count; i++) {
+		Entry* data_entry = data_entries->items[i];
+		char* data_name = strrchr(data_entry->path, '/');
+		data_name = data_name ? data_name + 1 : data_entry->path;
+		int replaced = 0;
+		for (int j=0; j<entries->count; j++) {
+			Entry* system_entry = entries->items[j];
+			char* system_name = strrchr(system_entry->path, '/');
+			system_name = system_name ? system_name + 1 : system_entry->path;
+			if (exactMatch(system_name, data_name)) {
+				Entry_free(system_entry);
+				entries->items[j] = data_entry;
+				replaced = 1;
+				break;
+			}
+		}
+		if (!replaced) Array_push(entries, data_entry);
+	}
+	Array_free(data_entries);
+}
+
 static int isConsoleDir(char* path) {
 	char* tmp;
 	char parent_dir[256];
@@ -963,7 +991,10 @@ static int isConsoleDir(char* path) {
 static Array* getEntries(char* path){
 	Array* entries = Array_new();
 
-	if (isConsoleDir(path)) { // top-level console folder, might collate
+	if (exactMatch(path, SYSTEM_TOOLS_PATH)) {
+		addToolsEntries(entries);
+	}
+	else if (isConsoleDir(path)) { // top-level console folder, might collate
 		char collated_path[256];
 		strcpy(collated_path, path);
 		char* tmp = strrchr(collated_path, '(');
@@ -1096,7 +1127,7 @@ static int autoResume(void) {
 	
 	// make sure rom still exists
 	char sd_path[256];
-	sprintf(sd_path, "%s%s", SDCARD_PATH, path);
+	sprintf(sd_path, "%s%s", DATA_PATH, path);
 	if (!exists(sd_path)) return 0;
 	
 	// make sure emu still exists
@@ -1273,6 +1304,8 @@ static void saveLast(char* path) {
 		// the top which is also the default selection
 		path = FAUX_RECENT_PATH;
 	}
+	// loadLast() only restores DATA_PATH and system Tools paths.
+	if (!prefixMatch(DATA_PATH, path) && !prefixMatch(SYSTEM_TOOLS_PATH, path)) return;
 	putFile(LAST_PATH, path);
 }
 static void loadLast(void) { // call after loading root directory
@@ -1290,11 +1323,18 @@ static void loadLast(void) { // call after loading root directory
 	if (tmp) strcpy(filename, tmp);
 	
 	Array* last = Array_new();
-	while (!exactMatch(last_path, SDCARD_PATH)) {
+	if (prefixMatch(DATA_TOOLS_PATH, last_path) || prefixMatch(SYSTEM_TOOLS_PATH, last_path)) {
 		Array_push(last, strdup(last_path));
-		
-		char* slash = strrchr(last_path, '/');
-		last_path[(slash-last_path)] = '\0';
+		Array_push(last, strdup(exists(SYSTEM_TOOLS_PATH) ? SYSTEM_TOOLS_PATH : DATA_TOOLS_PATH));
+	}
+	else {
+		while (!exactMatch(last_path, DATA_PATH)) {
+			Array_push(last, strdup(last_path));
+
+			char* slash = strrchr(last_path, '/');
+			if (!slash || slash == last_path) break;
+			last_path[(slash-last_path)] = '\0';
+		}
 	}
 	
 	while (last->count>0) {
@@ -1343,7 +1383,7 @@ static void Menu_init(void) {
 	stack = Array_new(); // array of open Directories
 	recents = Array_new();
 
-	openDirectory(SDCARD_PATH, 0);
+	openDirectory(DATA_PATH, 0);
 	loadLast(); // restore state when available
 }
 static void Menu_quit(void) {
@@ -1707,7 +1747,7 @@ int main (int argc, char *argv[]) {
 			if (show_version) {
 				if (!version) {
 					char release[256];
-					getFile(ROOT_SYSTEM_PATH "/version.txt", release, 256);
+					getFile(SYSTEM_PATH "/version.txt", release, 256);
 					
 					char *tmp,*commit;
 					commit = strrchr(release, '\n');

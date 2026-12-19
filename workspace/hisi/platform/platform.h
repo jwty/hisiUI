@@ -112,7 +112,8 @@
 
 ///////////////////////////////
 
-#define SDCARD_PATH "/opt/minui"
+#define SYSTEM_PATH "/opt/minui"
+#define DATA_PATH "/data"
 
 ///////////////////////////////
 

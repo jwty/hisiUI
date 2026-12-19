@@ -11,7 +11,7 @@
 
 description="MinUI frontend (keeper + session loop)"
 
-command="/opt/minui/.system/hisi/bin/session.sh"
+command="/opt/minui/bin/session.sh"
 supervisor="supervise-daemon"
 respawn_delay=5
 respawn_max=0

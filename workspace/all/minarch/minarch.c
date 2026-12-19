@@ -2915,11 +2915,12 @@ void Core_open(const char* core_path, const char* tag_name) {
 	
 	sprintf((char*)core.config_dir, USERDATA_PATH "/%s-%s", core.tag, core.name);
 	sprintf((char*)core.states_dir, SHARED_USERDATA_PATH "/%s-%s", core.tag, core.name);
-	sprintf((char*)core.saves_dir, SDCARD_PATH "/Saves/%s", core.tag);
-	sprintf((char*)core.bios_dir, SDCARD_PATH "/Bios/%s", core.tag);
+	sprintf((char*)core.saves_dir, DATA_PATH "/Saves/%s", core.tag);
+	sprintf((char*)core.bios_dir, DATA_PATH "/Bios/%s", core.tag);
 	
 	char cmd[512];
-	sprintf(cmd, "mkdir -p \"%s\"; mkdir -p \"%s\"", core.config_dir, core.states_dir);
+	sprintf(cmd, "mkdir -p \"%s\"; mkdir -p \"%s\"; mkdir -p \"%s\"; mkdir -p \"%s\"",
+		core.config_dir, core.states_dir, core.saves_dir, core.bios_dir);
 	system(cmd);
 
 	set_environment_callback(environment_callback);
@@ -3101,7 +3102,7 @@ static void Sleep_saveState(void) {
 // the marker the power-off message keys on.
 static void Menu_quicksave(void) {
 	Sleep_saveState();
-	putFile(AUTO_RESUME_PATH, game.path + strlen(SDCARD_PATH));
+	putFile(AUTO_RESUME_PATH, game.path + strlen(DATA_PATH));
 }
 
 // Standby: save, blank and start the warm window. The game is paused while the
@@ -3126,7 +3127,7 @@ static void SleepExit(void) {
 	menu_sleeping = 1;
 	// The resume file is written only here, so a crash while parked returns to
 	// the menu instead of relaunching the game.
-	putFile(AUTO_RESUME_PATH, game.path + strlen(SDCARD_PATH));
+	putFile(AUTO_RESUME_PATH, game.path + strlen(DATA_PATH));
 	putFile(SLEEP_PATH, "1");
 	sync();
 	GFX_blankSink(screen);

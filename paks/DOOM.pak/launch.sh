@@ -1,11 +1,11 @@
 #!/bin/sh
 
 PLATFORM=hisi
-SDCARD_PATH=${SDCARD_PATH:-/opt/minui}   # override for offline testing
+DATA_PATH=${DATA_PATH:-/data}   # override for offline testing
 PAK_DIR=$(cd "$(dirname "$0")" && pwd)
-ROMS_PATH="$SDCARD_PATH/Roms/Doom (DOOM)"
-SAVES_PATH="$SDCARD_PATH/Saves/Doom (DOOM)"
-LOGS_PATH="$SDCARD_PATH/.userdata/$PLATFORM/logs"
+ROMS_PATH="$DATA_PATH/Roms/Doom (DOOM)"
+SAVES_PATH="$DATA_PATH/Saves/Doom (DOOM)"
+LOGS_PATH="$DATA_PATH/.userdata/$PLATFORM/logs"
 DEFAULT_IWAD=freedoom2.wad
 LOG="$LOGS_PATH/doom.log"
 
